@@ -61,4 +61,13 @@ check('étudiants hors UE : ensemble fourni', po['outside_ids'] == {9} and pm['o
 bf = EA.outside_by_formation({1: [('L1-DIL', 6), ('L1-AES', 1)], 2: [('L1-DIL', 5)], 3: [('L1-AES', 4)], 4: []})
 check('répartition par filière (une seule fois chacun)', bf == [{'formation': 'L1-DIL', 'count': 2}, {'formation': 'L1-AES', 'count': 1}, {'formation': 'Sans inscription', 'count': 1}])
 check('répartition : total conservé', sum(x['count'] for x in bf) == 4 and bf[0]['formation'] == 'L1-DIL' and bf[0]['count'] == 2)
+# origine des étudiants : chacun une seule fois, le total égale toujours le nombre d'étudiants distincts
+check('origine d\'un examen : total = ont composé', sum(r['count'] for r in EA.origin_one('L1-SJ', 1088, ['L1-DIL'] * 279 + ['L1-AES'] * 16)) == 1383)
+o1 = EA.origin_one('L1-SJ', 1088, ['L1-DIL'] * 279 + ['L1-AES'] * 16)
+check('origine : filière de l\'examen en tête puis les autres', [r['formation'] for r in o1] == ['L1-SJ', 'L1-DIL', 'L1-AES'] and o1[0]['count'] == 1088)
+check('origine : examen sans présent inscrit', EA.origin_one('L1-SJ', 0, ['L1-DIL']) == [{'formation': 'L1-DIL', 'count': 1}])
+rows, total = EA.origin_multi([('L1-SJ', {1, 2, 3}), ('L1-SJ', {2, 3, 4}), ('L1-SIMAC', {10, 11})], {20: 'L1-DIL', 21: 'L1-DIL', 3: 'L1-DIL'})   # l'étudiant 3 est déjà rangé en L1-SJ
+check('origine multi : étudiants distincts', total == 8 and sum(r['count'] for r in rows) == 8)
+check('origine multi : pas de double compte', {r['formation']: r['count'] for r in rows} == {'L1-SJ': 4, 'L1-SIMAC': 2, 'L1-DIL': 2})
+check('filière principale', EA.main_formation([('A', 2), ('B', 5)]) == 'B' and EA.main_formation([]) == 'Sans inscription' and EA.main_formation([('B', 1), ('A', 1)]) == 'A')
 print(f'{ok}/{ok} vérifications réussies')

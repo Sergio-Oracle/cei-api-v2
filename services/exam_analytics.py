@@ -128,14 +128,42 @@ def participation_multi(pairs):
             'rate': round(len(present) / len(all_enrolled) * 100, 1) if all_enrolled else None}
 
 
-def outside_by_formation(formations_of):
-    """Répartition des étudiants hors de l'UE de l'examen selon LEUR filière. formations_of : {étudiant: [(code de filière, nombre d'inscriptions UE), …]}.
-    Chaque étudiant est rangé dans la filière où il a le plus d'inscriptions (jamais compté deux fois) ; sans inscription : « Sans inscription »."""
+def main_formation(enrollments):
+    """Filière d'un étudiant d'après ses inscriptions UE [(code de filière, nombre d'inscriptions), …] : celle où il en a le plus (à égalité, ordre alphabétique) ;
+    sans inscription : « Sans inscription »."""
+    if not enrollments:
+        return 'Sans inscription'
+    return sorted(enrollments, key=lambda x: (-x[1], x[0]))[0][0]
+
+
+def count_labels(labels):
+    """[{'formation': étiquette, 'count': n}, …] trié par effectif décroissant puis par nom."""
     out = {}
-    for _sid, lst in formations_of.items():
-        if lst:
-            code = sorted(lst, key=lambda x: (-x[1], x[0]))[0][0]
-        else:
-            code = 'Sans inscription'
-        out[code] = out.get(code, 0) + 1
+    for lab in labels:
+        out[lab] = out.get(lab, 0) + 1
     return [{'formation': k, 'count': v} for k, v in sorted(out.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def outside_by_formation(formations_of):
+    """Répartition des étudiants hors de l'UE de l'examen selon LEUR filière (chacun compté une seule fois). formations_of : {étudiant: [(filière, nb d'inscriptions)]}."""
+    return count_labels([main_formation(lst) for lst in formations_of.values()])
+
+
+def origin_one(exam_formation, present_count, outside_labels):
+    """« D'où viennent les étudiants qui ont composé » pour UN examen : la filière de l'examen (inscrits présents) puis les filières des autres ; le total égale
+    toujours le nombre d'étudiants ayant composé."""
+    rows = [{'formation': exam_formation or 'Filière de l\'examen', 'count': present_count}] if present_count else []
+    return rows + count_labels(outside_labels)
+
+
+def origin_multi(inside_by_exam, outside_labels_by_student):
+    """Même répartition sur plusieurs examens, en étudiants DISTINCTS (chacun une seule fois).
+    inside_by_exam : liste ordonnée de (filière de l'examen, ensemble des étudiants inscrits à son UE qui ont composé) ;
+    outside_labels_by_student : {étudiant hors UE : sa filière}. Un étudiant déjà rangé dans la filière d'un examen où il est inscrit n'est pas recompté."""
+    assigned = {}
+    for formation, ids in inside_by_exam:
+        for sid in ids:
+            assigned.setdefault(sid, formation or 'Filière de l\'examen')
+    for sid, lab in outside_labels_by_student.items():
+        assigned.setdefault(sid, lab)
+    return count_labels(assigned.values()), len(assigned)

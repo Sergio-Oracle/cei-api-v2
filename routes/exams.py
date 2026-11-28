@@ -4450,20 +4450,28 @@ def publish_exam_results(exam_id):
 # STATISTIQUES PAR EXAMEN
 # ============================================================================
 
-def _outside_formations(session, student_ids):
-    """Filières des étudiants qui ont composé sans être inscrits à l'UE de l'examen : [{'formation': code, 'count': n}, …]."""
+def _main_formations(session, student_ids):
+    """{étudiant: filière} d'après ses inscriptions UE (celle où il en a le plus) ; « Sans inscription » s'il n'en a aucune."""
     from services import exam_analytics as EA
     from models import UE, Semester, Formation
     ids = list(student_ids)
     if not ids:
-        return []
+        return {}
     rows = (session.query(StudentUEEnrollment.student_id, Formation.code, sa_func.count(StudentUEEnrollment.id))
             .join(UE, UE.id == StudentUEEnrollment.ue_id).join(Semester, Semester.id == UE.semester_id).join(Formation, Formation.id == Semester.formation_id)
             .filter(StudentUEEnrollment.student_id.in_(ids)).group_by(StudentUEEnrollment.student_id, Formation.code).all())
     by = {i: [] for i in ids}
     for sid, code, n in rows:
         by[sid].append((code, n))
-    return EA.outside_by_formation(by)
+    return {sid: EA.main_formation(lst) for sid, lst in by.items()}
+
+
+def _exam_formation_code(exam):
+    """Code de la filière de l'examen (examen → sujet → EC → UE → semestre → filière), None si la chaîne est incomplète."""
+    try:
+        return exam.subject.ec.ue.semester.formation.code
+    except Exception:
+        return None
 
 
 @exams_bp.route('/api/online_exams/<int:exam_id>/stats', methods=['GET'])
@@ -4550,7 +4558,8 @@ def get_exam_stats(exam_id):
             'eligible':         eligible,
             'present_enrolled': part['present'] if part else None,
             'not_enrolled':     part['not_enrolled'] if part else None,
-            'outside_formations': _outside_formations(session, part['outside_ids']) if part else [],
+            'exam_formation':   _exam_formation_code(exam),
+            'origin':           EA.origin_one(_exam_formation_code(exam), part['present'], list(_main_formations(session, part['outside_ids']).values())) if part else [],
             'absents':          part['absent'] if part else None,
             'participation_rate': part['rate'] if part else None,
             'is_makeup':        bool(exam.makeup_of_id),
@@ -8884,6 +8893,16 @@ def get_professor_analytics():
         avg_attempts_per_exam = round(len(all_attempts) / len(held), 1) if held else None
         participation_rate = pm['rate']
         distinct_students = len({a.student_id for a in all_attempts})
+        # Étudiants ayant composé, PAR FILIÈRE : chacun une seule fois ; la filière de l'examen s'il est inscrit à son UE, sinon la sienne (ses inscriptions)
+        inside_by_exam, in_ue_seen = [], set()
+        for exam in sorted(held, key=lambda e: e.id):
+            ec_ = exam.subject.ec if exam.subject else None
+            if exam.makeup_of_id or not (ec_ and ec_.ue_id):
+                continue
+            inside = seen_ids_by_exam.get(exam.id, set()) & enrolled_by_ue.get(ec_.ue_id, set())
+            inside_by_exam.append((_exam_formation_code(exam), inside)); in_ue_seen |= inside
+        others = {a.student_id for a in all_attempts} - in_ue_seen
+        by_formation, by_formation_total = EA.origin_multi(inside_by_exam, _main_formations(session, others))
 
         grading_completion_rate = round(len(all_scores) / len(submitted) * 100, 1) if submitted else None
         pass_count = sum(1 for s in all_scores if s >= 10)
@@ -8904,7 +8923,6 @@ def get_professor_analytics():
                 'participants':       participants_counted,
                 'total_eligible':     total_eligible,
                 'not_enrolled':       pm['not_enrolled'],
-                'outside_formations': _outside_formations(session, pm['outside_ids']),
                 'exams_counted':      len(pairs),
             },
             'students_per_grade': {
@@ -8926,6 +8944,7 @@ def get_professor_analytics():
             'status_counts':    status_counts,
             'total_attempts':   len(all_attempts),          # COPIES (un étudiant qui passe 2 examens fait 2 copies)
             'distinct_students': distinct_students,
+            'students_by_formation': by_formation,
             'total_submitted':  len(submitted),
             'total_corrected':  len(all_scores),
             'overall_avg':      round(sum(all_scores)/len(all_scores), 2) if all_scores else None,

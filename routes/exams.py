@@ -4470,7 +4470,7 @@ def get_exam_stats(exam_id):
             return jsonify({'error': 'Accès non autorisé'}), 403
         from sqlalchemy import case as sa_case
         # Colonnes utiles seulement (19/11/2026) : charger chaque copie EN ENTIER (réponses de plusieurs Ko) pour en tirer des compteurs coûtait 180 ms à 3 000 copies
-        attempts = (session.query(ExamAttempt.status, ExamAttempt.score, ExamAttempt.exam_seen_at, ExamAttempt.submitted_at, ExamAttempt.started_at, ExamAttempt.risk_score, ExamAttempt.question_scores,
+        attempts = (session.query(ExamAttempt.student_id, ExamAttempt.status, ExamAttempt.score, ExamAttempt.exam_seen_at, ExamAttempt.submitted_at, ExamAttempt.started_at, ExamAttempt.risk_score, ExamAttempt.question_scores,
                                          sa_case(((ExamAttempt.answers.is_(None)) | (ExamAttempt.answers.in_(['', '{}', 'null'])), 1), else_=0).label('no_answer'))
                     .filter(ExamAttempt.exam_id == exam_id, ExamAttempt.exam_seen_at.isnot(None)).all())
         # Participant = étudiant qui a eu sa copie sous les yeux ; une tentative créée puis bloquée (caméra, réseau…) n'en est pas un
@@ -4494,11 +4494,14 @@ def get_exam_stats(exam_id):
 
         # Inscrits (étudiants de l'UE de l'EC) : base de la participation ; non applicable à un rattrapage (étudiants choisis un par un)
         eligible = None
+        part = None
         if not exam.makeup_of_id:
             ec = exam.subject.ec if exam.subject else None
             if ec and ec.ue_id:
-                eligible = (session.query(StudentUEEnrollment).join(User, User.id == StudentUEEnrollment.student_id)
-                            .filter(StudentUEEnrollment.ue_id == ec.ue_id, User.role == UserRole.STUDENT).count())
+                enrolled_ids = {r[0] for r in session.query(StudentUEEnrollment.student_id).join(User, User.id == StudentUEEnrollment.student_id)
+                                .filter(StudentUEEnrollment.ue_id == ec.ue_id, User.role == UserRole.STUDENT).all()}
+                part = EA.participation_one(enrolled_ids, {a.student_id for a in attempts})
+                eligible = part['enrolled']
 
         # Analyse question par question, d'après les notes réellement enregistrées à la correction (seulement si le numéro identifie une question)
         qa = EA.question_analysis([a.question_scores for a in done])
@@ -4529,8 +4532,10 @@ def get_exam_stats(exam_id):
             'q1_score':         EA.quartile(qs, 0.25),
             'q3_score':         EA.quartile(qs, 0.75),
             'eligible':         eligible,
-            'absents':          max(eligible - len(attempts), 0) if eligible is not None else None,
-            'participation_rate': round(len(attempts) / eligible * 100, 1) if eligible else None,
+            'present_enrolled': part['present'] if part else None,
+            'not_enrolled':     part['not_enrolled'] if part else None,
+            'absents':          part['absent'] if part else None,
+            'participation_rate': part['rate'] if part else None,
             'is_makeup':        bool(exam.makeup_of_id),
             'status':           exam.status.value if exam.status else None,
             'questions':        questions,
@@ -8838,20 +8843,30 @@ def get_professor_analytics():
         covered_participants = sum(seen_by_exam.get(ex_id, 0) for ex_id in proctors_by_exam)
         students_per_proctor = round(covered_participants / proctor_slots, 1) if proctor_slots else None
 
-        # 2) participation : copies affichées / étudiants inscrits à l'UE, sur les examens tenus (rattrapages exclus des deux côtés)
-        eligible_per_exam = {}
+        # 2) participation en ÉTUDIANTS DISTINCTS : parmi les inscrits aux UE des examens tenus (rattrapages exclus), combien ont composé au moins un examen.
+        #    (Des copies ne se comparent pas à des inscrits : un étudiant qui passe 2 examens fait 2 copies mais reste 1 étudiant.)
+        seen_ids_by_exam = {}
+        for a in all_attempts:
+            seen_ids_by_exam.setdefault(a.exam_id, set()).add(a.student_id)
+        enrolled_by_ue = {}
+        pairs = []
         for exam in held:
             if exam.makeup_of_id:
                 continue                      # rattrapage : étudiants choisis, pas tous les inscrits de l'UE
             ec = exam.subject.ec if exam.subject else None
             if ec and ec.ue_id:
-                eligible_per_exam[exam.id] = (session.query(StudentUEEnrollment).join(User, User.id == StudentUEEnrollment.student_id)
-                     .filter(StudentUEEnrollment.ue_id == ec.ue_id, User.role == UserRole.STUDENT).count())   # étudiants seulement (pas le personnel inscrit pour des tests)
-        total_eligible = sum(eligible_per_exam.values())
-        participants_counted = sum(seen_by_exam.get(i, 0) for i in eligible_per_exam)
-        avg_eligible_per_exam = round(total_eligible / len(eligible_per_exam), 1) if eligible_per_exam else None
+                if ec.ue_id not in enrolled_by_ue:
+                    enrolled_by_ue[ec.ue_id] = {r[0] for r in session.query(StudentUEEnrollment.student_id).join(User, User.id == StudentUEEnrollment.student_id)
+                                                .filter(StudentUEEnrollment.ue_id == ec.ue_id, User.role == UserRole.STUDENT).all()}   # étudiants seulement (pas le personnel inscrit pour des tests)
+                pairs.append((enrolled_by_ue[ec.ue_id], seen_ids_by_exam.get(exam.id, set())))
+        from services import exam_analytics as EA
+        pm = EA.participation_multi(pairs)
+        total_eligible = pm['enrolled']
+        participants_counted = pm['present']
+        avg_eligible_per_exam = round(sum(len(p[0]) for p in pairs) / len(pairs), 1) if pairs else None
         avg_attempts_per_exam = round(len(all_attempts) / len(held), 1) if held else None
-        participation_rate = round(participants_counted / total_eligible * 100, 1) if total_eligible else None
+        participation_rate = pm['rate']
+        distinct_students = len({a.student_id for a in all_attempts})
 
         grading_completion_rate = round(len(all_scores) / len(submitted) * 100, 1) if submitted else None
         pass_count = sum(1 for s in all_scores if s >= 10)
@@ -8871,7 +8886,8 @@ def get_professor_analytics():
                 'participation_rate': participation_rate,
                 'participants':       participants_counted,
                 'total_eligible':     total_eligible,
-                'exams_counted':      len(eligible_per_exam),
+                'not_enrolled':       pm['not_enrolled'],
+                'exams_counted':      len(pairs),
             },
             'students_per_grade': {
                 'total_submitted':  len(submitted),
@@ -8890,7 +8906,8 @@ def get_professor_analytics():
             'total_exams':      len(exams),
             'exams_held':       len(held),
             'status_counts':    status_counts,
-            'total_attempts':   len(all_attempts),
+            'total_attempts':   len(all_attempts),          # COPIES (un étudiant qui passe 2 examens fait 2 copies)
+            'distinct_students': distinct_students,
             'total_submitted':  len(submitted),
             'total_corrected':  len(all_scores),
             'overall_avg':      round(sum(all_scores)/len(all_scores), 2) if all_scores else None,

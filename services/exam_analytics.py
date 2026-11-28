@@ -106,3 +106,23 @@ def question_analysis(raw_question_scores, max_ambiguous_share=0.10):
     if ambiguous / total > max_ambiguous_share:
         return {'questions': [], 'available': False, 'copies_used': len(clean), 'copies_ambiguous': ambiguous}
     return {'questions': question_stats(clean), 'available': True, 'copies_used': len(clean), 'copies_ambiguous': ambiguous}
+
+
+def participation_one(enrolled_ids, seen_ids):
+    """Participation d'UN examen : parmi les INSCRITS à l'UE, combien ont eu leur copie affichée. Un étudiant qui a composé sans être inscrit
+    (examen passé avant la garde d'inscription du 03/11/2026) est compté à part : il n'est ni dans les présents ni dans le taux."""
+    enrolled, seen = set(enrolled_ids), set(seen_ids)
+    present = seen & enrolled
+    return {'enrolled': len(enrolled), 'present': len(present), 'not_enrolled': len(seen - enrolled), 'absent': len(enrolled) - len(present),
+            'rate': round(len(present) / len(enrolled) * 100, 1) if enrolled else None}
+
+
+def participation_multi(pairs):
+    """Participation sur PLUSIEURS examens, en étudiants DISTINCTS (jamais en copies : un étudiant qui passe 2 examens fait 2 copies mais reste 1 étudiant).
+    pairs : liste de (ensemble des inscrits de l'UE de l'examen, ensemble des étudiants dont la copie a été affichée)."""
+    all_enrolled, present, outside, seen_all = set(), set(), set(), set()
+    for enrolled, seen in pairs:
+        enrolled, seen = set(enrolled), set(seen)
+        all_enrolled |= enrolled; present |= seen & enrolled; outside |= seen - enrolled; seen_all |= seen
+    return {'enrolled': len(all_enrolled), 'present': len(present), 'not_enrolled': len(outside), 'students': len(seen_all),
+            'rate': round(len(present) / len(all_enrolled) * 100, 1) if all_enrolled else None}

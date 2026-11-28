@@ -49,4 +49,12 @@ check('aucune copie', EA.question_analysis([])['available'] is False)
 check('« answered » ne dépasse jamais le nombre de copies', all(q['answered'] <= 10 for q in EA.question_analysis(good + [bad])['questions']))
 import datetime
 check('coupure du recalibrage du risque', EA.RISK_RECALIBRATED_AT == datetime.datetime(2026, 11, 18, 14, 30))
+# participation : étudiants distincts, jamais des copies contre des inscrits
+po = EA.participation_one({1, 2, 3, 4}, {1, 2, 9})
+check('un examen : présents parmi les inscrits', po['enrolled'] == 4 and po['present'] == 2 and po['not_enrolled'] == 1 and po['absent'] == 2 and po['rate'] == 50.0)
+check('un examen sans inscrit', EA.participation_one(set(), {1})['rate'] is None)
+pm = EA.participation_multi([({1, 2, 3, 4}, {1, 2}), ({1, 2, 3, 4}, {1, 3, 7})])       # les étudiants 1 passent les deux examens
+check('plusieurs examens : 4 inscrits distincts, pas 8', pm['enrolled'] == 4)
+check('plusieurs examens : étudiants distincts présents', pm['present'] == 3 and pm['students'] == 4 and pm['not_enrolled'] == 1 and pm['rate'] == 75.0)
+check('aucun examen', EA.participation_multi([])['rate'] is None)
 print(f'{ok}/{ok} vérifications réussies')

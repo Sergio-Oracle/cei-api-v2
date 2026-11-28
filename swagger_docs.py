@@ -4271,7 +4271,7 @@ OPENAPI_SPEC = {
             "tags": ["Tableaux de bord"], "summary": "Analytique des examens en ligne (professeur ; tous les examens pour admin / responsable)",
             "description": ("Chiffres fondés sur les copies réellement affichées à un étudiant (exam_seen_at). Les examens du « Pôle de Test » sont exclus. "
                             "exams_held = examens avec au moins une copie ; ratios.students_per_proctor = participants / affectations de surveillant (ExamProctor) des examens tenus ; "
-                            "ratios.students_per_exam.participation_rate = copies affichées / étudiants inscrits à l'UE, rattrapages exclus ; "
+                            "ratios.students_per_exam = participation en ÉTUDIANTS DISTINCTS : inscrits aux UE des examens tenus (rattrapages exclus) ayant composé au moins un examen ; not_enrolled = étudiants non inscrits à l'UE ayant tout de même composé ; total_attempts = copies, distinct_students = étudiants distincts ; "
                             "top_exams et bottom_exams : examens avec au moins 5 copies corrigées, jamais le même examen dans les deux listes."),
             "responses": {"200": {"description": "Données analytiques"}}
         }},
@@ -4530,7 +4530,7 @@ OPENAPI_SPEC = {
         "/api/online_exams/{exam_id}/stats": {"get": {
             "tags": ["Examens en ligne"], "summary": "Statistiques et analyse d'un examen (participation, résultats, répartition, question par question)",
             "description": ("Calculé sur les copies réellement affichées à un étudiant (exam_seen_at). eligible = étudiants inscrits à l'UE de l'EC (null pour un rattrapage) ; "
-                            "absents = eligible - total ; histogram = 10 tranches de 2 points (0–2 … 18–20) ; "
+                            "present_enrolled = inscrits ayant eu leur copie affichée, not_enrolled = étudiants non inscrits à l'UE ayant composé, absents = eligible - present_enrolled ; histogram = 10 tranches de 2 points (0–2 … 18–20) ; "
                             "questions = pour chaque question corrigée : answered, avg_pct (points obtenus / points possibles), full_pct (copies à la note maximale), blank_pct (sans réponse)."),
             "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
             "responses": {"200": {"description": "Statistiques", "content": {"application/json": {"schema": {

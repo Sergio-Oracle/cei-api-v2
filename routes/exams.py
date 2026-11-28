@@ -4469,7 +4469,7 @@ def get_exam_stats(exam_id):
             session.close()
             return jsonify({'error': 'Accès non autorisé'}), 403
         # Colonnes utiles seulement (19/11/2026) : charger chaque copie EN ENTIER (réponses de plusieurs Ko) pour en tirer des compteurs coûtait 180 ms à 3 000 copies
-        attempts = (session.query(ExamAttempt.status, ExamAttempt.score, ExamAttempt.exam_seen_at, ExamAttempt.submitted_at, ExamAttempt.started_at, ExamAttempt.risk_score)
+        attempts = (session.query(ExamAttempt.status, ExamAttempt.score, ExamAttempt.exam_seen_at, ExamAttempt.submitted_at, ExamAttempt.started_at, ExamAttempt.risk_score, ExamAttempt.question_scores)
                     .filter(ExamAttempt.exam_id == exam_id, ExamAttempt.exam_seen_at.isnot(None)).all())
         # Participant = étudiant qui a eu sa copie sous les yeux ; une tentative créée puis bloquée (caméra, réseau…) n'en est pas un
         done = [a for a in attempts if a.status.value in ('submitted', 'auto_submitted')]
@@ -4485,6 +4485,19 @@ def get_exam_stats(exam_id):
         for a in done:
             if a.submitted_at and a.started_at:
                 durations.append(int((a.submitted_at - (a.exam_seen_at or a.started_at)).total_seconds() / 60))
+
+        # Inscrits (étudiants de l'UE de l'EC) : base de la participation ; non applicable à un rattrapage (étudiants choisis un par un)
+        eligible = None
+        if not exam.makeup_of_id:
+            ec = exam.subject.ec if exam.subject else None
+            if ec and ec.ue_id:
+                eligible = (session.query(StudentUEEnrollment).join(User, User.id == StudentUEEnrollment.student_id)
+                            .filter(StudentUEEnrollment.ue_id == ec.ue_id, User.role == UserRole.STUDENT).count())
+
+        # Analyse question par question, d'après les notes réellement enregistrées à la correction
+        from services import exam_analytics as EA
+        questions = EA.question_stats([a.question_scores for a in done])
+        qs = sorted(scores)
         session.close()
         return jsonify({
             'exam_title':       exam.title,
@@ -4499,6 +4512,18 @@ def get_exam_stats(exam_id):
             'max_score':        max(scores) if scores else None,
             'pass_rate':        round(sum(1 for s in scores if s >= 10) / len(scores) * 100, 1) if scores else None,
             'distribution':     distribution,
+            'histogram':        EA.histogram_2pts(scores),
+            'std_dev':          round(statistics.pstdev(scores), 2) if len(scores) > 1 else None,
+            'q1_score':         EA.quartile(qs, 0.25),
+            'q3_score':         EA.quartile(qs, 0.75),
+            'zero_count':       sum(1 for x in scores if x == 0),
+            'eligible':         eligible,
+            'absents':          max(eligible - len(attempts), 0) if eligible is not None else None,
+            'participation_rate': round(len(attempts) / eligible * 100, 1) if eligible else None,
+            'is_makeup':        bool(exam.makeup_of_id),
+            'status':           exam.status.value if exam.status else None,
+            'questions':        questions,
+            'median_duration_min': round(statistics.median(durations), 1) if durations else None,
             'avg_duration_min': round(sum(durations)/len(durations), 1) if durations else None,
             'avg_risk':         round(sum(a.risk_score or 0 for a in attempts) / len(attempts), 1) if attempts else 0,
             'high_risk_count':  sum(1 for a in attempts if (a.risk_score or 0) >= 70),
@@ -8735,6 +8760,7 @@ def get_professor_analytics():
                 'id':        exam.id,
                 'title':     exam.title,
                 'status':    exam.status.value,
+                'is_makeup': bool(exam.makeup_of_id),
                 'total':     len(e_attempts),
                 'submitted': len(e_submitted),
                 'corrected': len(e_scores),

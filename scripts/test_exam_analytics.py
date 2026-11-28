@@ -1,0 +1,29 @@
+"""Tests des calculs d'analyse d'un examen (services/exam_analytics.py) — python3 scripts/test_exam_analytics.py"""
+import json, sys
+sys.path.insert(0, __file__.rsplit('/scripts/', 1)[0])
+from services import exam_analytics as EA
+
+ok = 0
+def check(name, cond):
+    global ok
+    if not cond:
+        print('ECHEC', name); sys.exit(1)
+    ok += 1
+
+copies = [
+    json.dumps([{'num': '1', 'type': 'qcm', 'max': 1, 'score': 1, 'given': 'C'}, {'num': '2', 'type': 'qcm', 'max': 1, 'score': 0, 'given': ''}, {'num': '10', 'type': 'open', 'max': 4, 'score': 3, 'given': 'texte'}]),
+    json.dumps([{'num': '1', 'type': 'qcm', 'max': 1, 'score': 0, 'given': 'A'}, {'num': '2', 'type': 'qcm', 'max': 1, 'score': 1, 'given': 'B'}, {'num': '10', 'type': 'open', 'max': 4, 'score': 4, 'given': 'texte'}]),
+    None, '', 'pas du json', json.dumps({'num': 1}), json.dumps([{'num': None, 'max': 1}, {'num': '3', 'max': 0, 'score': 0}, 'x']),
+]
+qs = EA.question_stats(copies)
+check('3 questions retenues', [q['num'] for q in qs] == ['1', '2', '10'])          # tri numérique : 10 après 2
+q1, q2, q10 = qs
+check('q1 50 %', q1['avg_pct'] == 50.0 and q1['full_pct'] == 50.0 and q1['answered'] == 2)
+check('q2 sans réponse 50 %', q2['blank_pct'] == 50.0)
+check('q10 87,5 %', q10['avg_pct'] == 87.5 and q10['full_pct'] == 50.0 and q10['max'] == 4)
+check('question de barème 0 ignorée', all(q['num'] != '3' for q in qs))
+check('aucune copie', EA.question_stats([]) == [])
+check('quartiles', EA.quartile([], .5) is None and EA.quartile([10], .25) == 10 and EA.quartile([0, 10, 20], .5) == 10 and EA.quartile([0, 10, 20, 30], .25) == 7.5)
+check('histogramme', EA.histogram_2pts([0, 1.99, 2, 9.99, 10, 19.99, 20]) == [2, 1, 0, 0, 1, 1, 0, 0, 0, 2])
+check('histogramme vide', EA.histogram_2pts([]) == [0] * 10)
+print(f'{ok}/{ok} vérifications réussies')

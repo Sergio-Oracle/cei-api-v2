@@ -4528,17 +4528,25 @@ OPENAPI_SPEC = {
             }
         }},
         "/api/online_exams/{exam_id}/stats": {"get": {
-            "tags": ["Examens en ligne"], "summary": "Statistiques détaillées d'un examen (moyenne, distribution, incidents)",
+            "tags": ["Examens en ligne"], "summary": "Statistiques et analyse d'un examen (participation, résultats, répartition, question par question)",
+            "description": ("Calculé sur les copies réellement affichées à un étudiant (exam_seen_at). eligible = étudiants inscrits à l'UE de l'EC (null pour un rattrapage) ; "
+                            "absents = eligible - total ; histogram = 10 tranches de 2 points (0–2 … 18–20) ; "
+                            "questions = pour chaque question corrigée : answered, avg_pct (points obtenus / points possibles), full_pct (copies à la note maximale), blank_pct (sans réponse)."),
             "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
             "responses": {"200": {"description": "Statistiques", "content": {"application/json": {"schema": {
                 "type": "object",
                 "properties": {
-                    "total_attempts":   {"type": "integer"},
-                    "submitted_count":  {"type": "integer"},
-                    "corrected_count":  {"type": "integer"},
-                    "average_score":    {"type": "number"},
-                    "pass_rate":        {"type": "number"},
-                    "score_distribution": {"type": "object"}
+                    "exam_title": {"type": "string"}, "status": {"type": "string"}, "is_makeup": {"type": "boolean"},
+                    "eligible": {"type": "integer", "nullable": True}, "absents": {"type": "integer", "nullable": True}, "participation_rate": {"type": "number", "nullable": True},
+                    "total": {"type": "integer", "description": "Participants (copie affichée)"}, "submitted": {"type": "integer"}, "corrected": {"type": "integer"},
+                    "banned": {"type": "integer"}, "in_progress": {"type": "integer"},
+                    "avg_score": {"type": "number"}, "median_score": {"type": "number"}, "min_score": {"type": "number"}, "max_score": {"type": "number"},
+                    "std_dev": {"type": "number"}, "q1_score": {"type": "number"}, "q3_score": {"type": "number"}, "zero_count": {"type": "integer"},
+                    "pass_rate": {"type": "number"}, "distribution": {"type": "array", "items": {"type": "integer"}}, "histogram": {"type": "array", "items": {"type": "integer"}},
+                    "avg_duration_min": {"type": "number"}, "median_duration_min": {"type": "number"}, "avg_risk": {"type": "number"}, "high_risk_count": {"type": "integer"},
+                    "questions": {"type": "array", "items": {"type": "object", "properties": {
+                        "num": {"type": "string"}, "type": {"type": "string"}, "max": {"type": "number"}, "answered": {"type": "integer"},
+                        "avg_pct": {"type": "number"}, "full_pct": {"type": "number"}, "blank_pct": {"type": "number"}}}}
                 }
             }}}}}
         }},

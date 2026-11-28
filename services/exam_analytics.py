@@ -25,7 +25,10 @@ def question_stats(raw_question_scores):
                 continue
             if mx <= 0:
                 continue
-            d = qstats.setdefault(str(q['num']), {'type': q.get('type'), 'max': mx, 'n': 0, 'got': 0.0, 'tot': 0.0, 'full': 0, 'blank': 0})
+            num = str(q['num'])
+            if num.isdigit() and num.startswith('0'):
+                continue        # numéros « 0 », « 02 », « 037 » : restes d'anciennes corrections, pas de vraies questions
+            d = qstats.setdefault(num, {'type': q.get('type'), 'max': mx, 'n': 0, 'got': 0.0, 'tot': 0.0, 'full': 0, 'blank': 0})
             d['n'] += 1; d['got'] += sc; d['tot'] += mx
             if sc >= mx - 1e-9:
                 d['full'] += 1
@@ -56,3 +59,17 @@ def histogram_2pts(scores):
     for s in scores:
         h[max(0, min(int(s // 2), 9))] += 1
     return h
+
+
+def duration_minutes(started_at, seen_at, submitted_at):
+    """Temps passé sur la copie, en minutes (None si on ne peut pas le savoir).
+    Depuis l'horloge à l'affichage, le temps compte à partir de l'affichage de la copie (exam_seen_at). Les examens antérieurs ont une date
+    d'affichage reconstituée proche de la remise : si l'affichage précède la remise de moins d'une minute alors que le démarrage la précède
+    de 5 minutes ou plus, c'est le démarrage qui fait foi."""
+    if not submitted_at:
+        return None
+    d_seen = (submitted_at - seen_at).total_seconds() / 60 if seen_at and submitted_at >= seen_at else None
+    d_start = (submitted_at - started_at).total_seconds() / 60 if started_at and submitted_at >= started_at else None
+    if d_seen is not None and not (d_seen < 1 and d_start is not None and d_start >= 5):
+        return round(d_seen)
+    return round(d_start) if d_start is not None else None

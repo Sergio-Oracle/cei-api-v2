@@ -4450,6 +4450,22 @@ def publish_exam_results(exam_id):
 # STATISTIQUES PAR EXAMEN
 # ============================================================================
 
+def _outside_formations(session, student_ids):
+    """Filières des étudiants qui ont composé sans être inscrits à l'UE de l'examen : [{'formation': code, 'count': n}, …]."""
+    from services import exam_analytics as EA
+    from models import UE, Semester, Formation
+    ids = list(student_ids)
+    if not ids:
+        return []
+    rows = (session.query(StudentUEEnrollment.student_id, Formation.code, sa_func.count(StudentUEEnrollment.id))
+            .join(UE, UE.id == StudentUEEnrollment.ue_id).join(Semester, Semester.id == UE.semester_id).join(Formation, Formation.id == Semester.formation_id)
+            .filter(StudentUEEnrollment.student_id.in_(ids)).group_by(StudentUEEnrollment.student_id, Formation.code).all())
+    by = {i: [] for i in ids}
+    for sid, code, n in rows:
+        by[sid].append((code, n))
+    return EA.outside_by_formation(by)
+
+
 @exams_bp.route('/api/online_exams/<int:exam_id>/stats', methods=['GET'])
 @paseto_required
 def get_exam_stats(exam_id):
@@ -4534,6 +4550,7 @@ def get_exam_stats(exam_id):
             'eligible':         eligible,
             'present_enrolled': part['present'] if part else None,
             'not_enrolled':     part['not_enrolled'] if part else None,
+            'outside_formations': _outside_formations(session, part['outside_ids']) if part else [],
             'absents':          part['absent'] if part else None,
             'participation_rate': part['rate'] if part else None,
             'is_makeup':        bool(exam.makeup_of_id),
@@ -8887,6 +8904,7 @@ def get_professor_analytics():
                 'participants':       participants_counted,
                 'total_eligible':     total_eligible,
                 'not_enrolled':       pm['not_enrolled'],
+                'outside_formations': _outside_formations(session, pm['outside_ids']),
                 'exams_counted':      len(pairs),
             },
             'students_per_grade': {

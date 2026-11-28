@@ -113,7 +113,7 @@ def participation_one(enrolled_ids, seen_ids):
     (examen passé avant la garde d'inscription du 03/11/2026) est compté à part : il n'est ni dans les présents ni dans le taux."""
     enrolled, seen = set(enrolled_ids), set(seen_ids)
     present = seen & enrolled
-    return {'enrolled': len(enrolled), 'present': len(present), 'not_enrolled': len(seen - enrolled), 'absent': len(enrolled) - len(present),
+    return {'enrolled': len(enrolled), 'present': len(present), 'not_enrolled': len(seen - enrolled), 'outside_ids': seen - enrolled, 'absent': len(enrolled) - len(present),
             'rate': round(len(present) / len(enrolled) * 100, 1) if enrolled else None}
 
 
@@ -124,5 +124,18 @@ def participation_multi(pairs):
     for enrolled, seen in pairs:
         enrolled, seen = set(enrolled), set(seen)
         all_enrolled |= enrolled; present |= seen & enrolled; outside |= seen - enrolled; seen_all |= seen
-    return {'enrolled': len(all_enrolled), 'present': len(present), 'not_enrolled': len(outside), 'students': len(seen_all),
+    return {'enrolled': len(all_enrolled), 'present': len(present), 'not_enrolled': len(outside), 'outside_ids': outside, 'students': len(seen_all),
             'rate': round(len(present) / len(all_enrolled) * 100, 1) if all_enrolled else None}
+
+
+def outside_by_formation(formations_of):
+    """Répartition des étudiants hors de l'UE de l'examen selon LEUR filière. formations_of : {étudiant: [(code de filière, nombre d'inscriptions UE), …]}.
+    Chaque étudiant est rangé dans la filière où il a le plus d'inscriptions (jamais compté deux fois) ; sans inscription : « Sans inscription »."""
+    out = {}
+    for _sid, lst in formations_of.items():
+        if lst:
+            code = sorted(lst, key=lambda x: (-x[1], x[0]))[0][0]
+        else:
+            code = 'Sans inscription'
+        out[code] = out.get(code, 0) + 1
+    return [{'formation': k, 'count': v} for k, v in sorted(out.items(), key=lambda kv: (-kv[1], kv[0]))]

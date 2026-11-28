@@ -73,3 +73,36 @@ def duration_minutes(started_at, seen_at, submitted_at):
     if d_seen is not None and not (d_seen < 1 and d_start is not None and d_start >= 5):
         return round(d_seen)
     return round(d_start) if d_start is not None else None
+
+
+# Le score de risque a été recalibré le 18/11/2026 (14:30 UTC, voir services/risk_score.py). Les copies commencées avant cette date portent l'ANCIEN score
+# (cumul sans plafond : 89 % des étudiants de l'examen 192 à 81 ou plus) : il ne distingue plus personne, on ne l'affiche pas comme une mesure.
+RISK_RECALIBRATED_AT = __import__('datetime').datetime(2026, 11, 18, 14, 30)
+
+
+def question_analysis(raw_question_scores, max_ambiguous_share=0.10):
+    """Analyse par question, SEULEMENT quand le numéro de question identifie une question.
+    Une copie où le même numéro apparaît plusieurs fois (parties A/B/C qui repartent de 1, sujets tirés au hasard…) ne permet pas de dire de quelle
+    question il s'agit : elle est écartée ; si plus de 10 % des copies sont dans ce cas, l'analyse par question n'est pas fiable et n'est pas fournie.
+    Retourne {'questions': [...], 'available': bool, 'copies_used': int, 'copies_ambiguous': int}."""
+    clean, ambiguous = [], 0
+    for raw in raw_question_scores:
+        if not raw:
+            continue
+        try:
+            items = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(items, list):
+            continue
+        nums = [str(q.get('num')) for q in items if isinstance(q, dict) and q.get('num') is not None]
+        if len(nums) != len(set(nums)):
+            ambiguous += 1
+        else:
+            clean.append(raw)
+    total = len(clean) + ambiguous
+    if not total:
+        return {'questions': [], 'available': False, 'copies_used': 0, 'copies_ambiguous': 0}
+    if ambiguous / total > max_ambiguous_share:
+        return {'questions': [], 'available': False, 'copies_used': len(clean), 'copies_ambiguous': ambiguous}
+    return {'questions': question_stats(clean), 'available': True, 'copies_used': len(clean), 'copies_ambiguous': ambiguous}

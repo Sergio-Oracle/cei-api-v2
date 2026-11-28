@@ -4468,8 +4468,10 @@ def get_exam_stats(exam_id):
         if user.role == UserRole.PROFESSOR and not can_view_exam(session, exam, user_id):
             session.close()
             return jsonify({'error': 'Accès non autorisé'}), 403
+        from sqlalchemy import case as sa_case
         # Colonnes utiles seulement (19/11/2026) : charger chaque copie EN ENTIER (réponses de plusieurs Ko) pour en tirer des compteurs coûtait 180 ms à 3 000 copies
-        attempts = (session.query(ExamAttempt.status, ExamAttempt.score, ExamAttempt.exam_seen_at, ExamAttempt.submitted_at, ExamAttempt.started_at, ExamAttempt.risk_score, ExamAttempt.question_scores)
+        attempts = (session.query(ExamAttempt.status, ExamAttempt.score, ExamAttempt.exam_seen_at, ExamAttempt.submitted_at, ExamAttempt.started_at, ExamAttempt.risk_score, ExamAttempt.question_scores,
+                                         sa_case(((ExamAttempt.answers.is_(None)) | (ExamAttempt.answers.in_(['', '{}', 'null'])), 1), else_=0).label('no_answer'))
                     .filter(ExamAttempt.exam_id == exam_id, ExamAttempt.exam_seen_at.isnot(None)).all())
         # Participant = étudiant qui a eu sa copie sous les yeux ; une tentative créée puis bloquée (caméra, réseau…) n'en est pas un
         done = [a for a in attempts if a.status.value in ('submitted', 'auto_submitted')]
@@ -4498,8 +4500,15 @@ def get_exam_stats(exam_id):
                 eligible = (session.query(StudentUEEnrollment).join(User, User.id == StudentUEEnrollment.student_id)
                             .filter(StudentUEEnrollment.ue_id == ec.ue_id, User.role == UserRole.STUDENT).count())
 
-        # Analyse question par question, d'après les notes réellement enregistrées à la correction
-        questions = EA.question_stats([a.question_scores for a in done])
+        # Analyse question par question, d'après les notes réellement enregistrées à la correction (seulement si le numéro identifie une question)
+        qa = EA.question_analysis([a.question_scores for a in done])
+        questions = qa['questions']
+        # Copies sans aucune réponse enregistrée : notées 0/20 (règle de la plateforme), mais ce ne sont pas des performances — on les isole
+        graded = [a for a in done if a.score is not None]
+        blank_scores = [a.score for a in graded if a.no_answer]
+        answered_scores = [a.score for a in graded if not a.no_answer]
+        # Risque : seulement les copies commencées après le recalibrage du score (18/11/2026)
+        risks = [a.risk_score or 0 for a in attempts if a.started_at and a.started_at >= EA.RISK_RECALIBRATED_AT]
         qs = sorted(scores)
         session.close()
         return jsonify({
@@ -4519,7 +4528,6 @@ def get_exam_stats(exam_id):
             'std_dev':          round(statistics.pstdev(scores), 2) if len(scores) > 1 else None,
             'q1_score':         EA.quartile(qs, 0.25),
             'q3_score':         EA.quartile(qs, 0.75),
-            'zero_count':       sum(1 for x in scores if x == 0),
             'eligible':         eligible,
             'absents':          max(eligible - len(attempts), 0) if eligible is not None else None,
             'participation_rate': round(len(attempts) / eligible * 100, 1) if eligible else None,
@@ -4529,8 +4537,14 @@ def get_exam_stats(exam_id):
             'duration_count':   len(durations),
             'median_duration_min': round(statistics.median(durations), 1) if durations else None,
             'avg_duration_min': round(sum(durations)/len(durations), 1) if durations else None,
-            'avg_risk':         round(sum(a.risk_score or 0 for a in attempts) / len(attempts), 1) if attempts else 0,
-            'high_risk_count':  sum(1 for a in attempts if (a.risk_score or 0) >= 70),
+            'blank_count':      len(blank_scores),
+            'avg_score_answered': round(sum(answered_scores) / len(answered_scores), 2) if answered_scores and blank_scores else None,
+            'answered_count':   len(answered_scores),
+            'risk_count':       len(risks),
+            'avg_risk':         round(sum(risks) / len(risks), 1) if risks else None,
+            'high_risk_count':  sum(1 for r in risks if r >= 70) if risks else None,
+            'questions_available': qa['available'],
+            'questions_ambiguous_copies': qa['copies_ambiguous'],
         })
     except Exception as e:
         print(f"get_exam_stats {exam_id}: {e}")

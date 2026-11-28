@@ -36,4 +36,17 @@ check('remise avant affichage et démarrage : inconnu', EA.duration_minutes(m(10
 check('sans remise : inconnu', EA.duration_minutes(m(0), m(1), None) is None)
 check('sans affichage : démarrage', EA.duration_minutes(m(0), None, m(25)) == 25)
 check('numéros 0 / zéro initial ignorés', [q['num'] for q in EA.question_stats([json.dumps([{'num': '0', 'max': 1, 'score': 1}, {'num': '037', 'max': 1, 'score': 1}, {'num': '2a', 'max': 1, 'score': 1}, {'num': '5', 'max': 1, 'score': 0}])])] == ['5', '2a'])
+# analyse par question : fiable seulement si le numéro identifie une question
+good = [json.dumps([{'num': '1', 'max': 1, 'score': 1}, {'num': '2', 'max': 1, 'score': 0}]) for _ in range(10)]
+bad = json.dumps([{'num': '1', 'max': 1, 'score': 1}, {'num': '1', 'max': 1, 'score': 0}])          # partie B qui repart de 1
+r = EA.question_analysis(good)
+check('copies cohérentes : analyse fournie', r['available'] and len(r['questions']) == 2 and r['questions'][0]['answered'] == 10)
+r = EA.question_analysis(good + [bad])                                                               # 1 copie sur 11 : écartée
+check('une copie ambiguë écartée', r['available'] and r['copies_ambiguous'] == 1 and r['questions'][0]['answered'] == 10)
+r = EA.question_analysis([bad] * 8 + good[:2])                                                       # 80 % ambiguës : indisponible
+check('numérotation répétée : pas d\'analyse', not r['available'] and r['questions'] == [] and r['copies_ambiguous'] == 8)
+check('aucune copie', EA.question_analysis([])['available'] is False)
+check('« answered » ne dépasse jamais le nombre de copies', all(q['answered'] <= 10 for q in EA.question_analysis(good + [bad])['questions']))
+import datetime
+check('coupure du recalibrage du risque', EA.RISK_RECALIBRATED_AT == datetime.datetime(2026, 11, 18, 14, 30))
 print(f'{ok}/{ok} vérifications réussies')

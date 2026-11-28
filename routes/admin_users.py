@@ -112,7 +112,7 @@ def admin_dashboard():
         # pour éviter de recalculer à chaque appel un tableau de bord qui
         # n'a de toute façon pas besoin d'être seconde-près.
         from cache import cache_get, cache_set
-        CACHE_KEY = 'cei:admin_dashboard_counts'
+        CACHE_KEY = 'cei:admin_dashboard_counts:v2'
         data = cache_get(CACHE_KEY)
         if data is None:
             data = {
@@ -120,6 +120,7 @@ def admin_dashboard():
                 'total_students':         session.query(User).filter_by(role=UserRole.STUDENT).count(),
                 'total_professors':       session.query(User).filter_by(role=UserRole.PROFESSOR).count(),
                 'total_surveillants':     session.query(User).filter_by(role=UserRole.SURVEILLANT).count(),
+                'total_autres':           session.query(User).filter(User.role.notin_([UserRole.STUDENT, UserRole.PROFESSOR, UserRole.SURVEILLANT])).count(),   # administrateurs, responsables d'examen, superviseurs : pour que les cartes totalisent le total
                 'total_subjects':         session.query(Subject).count(),
                 'total_papers':           session.query(StudentPaper).count(),
                 'pending_reclamations':   session.query(Reclamation).filter_by(status=ReclamationStatus.PENDING).count(),

@@ -8708,6 +8708,15 @@ def get_professor_analytics():
         else:
             exams = session.query(OnlineExam).options(joinedload(OnlineExam.subject).joinedload(Subject.ec)).filter(visible_exam_filter(user_id)).all()
 
+        # Les examens du « Pôle de Test » (recettes, comptes de test) ne sont pas de la vie réelle de la plateforme : exclus de tous les chiffres.
+        from models import UE, Semester, Formation, Pole
+        _all_ids = [e.id for e in exams]
+        test_ids = {r[0] for r in session.query(OnlineExam.id)
+                    .join(Subject, Subject.id == OnlineExam.subject_id).join(EC, EC.id == Subject.ec_id)
+                    .join(UE, UE.id == EC.ue_id).join(Semester, Semester.id == UE.semester_id)
+                    .join(Formation, Formation.id == Semester.formation_id).join(Pole, Pole.id == Formation.pole_id)
+                    .filter(Pole.code == 'TEST', OnlineExam.id.in_(_all_ids)).all()} if _all_ids else set()
+        exams = [e for e in exams if e.id not in test_ids]
         exam_ids = [e.id for e in exams]
 
         all_attempts = session.query(ExamAttempt).filter(
@@ -8733,12 +8742,13 @@ def get_professor_analytics():
                 'pass_rate': round(sum(1 for s in e_scores if s >= 10)/len(e_scores)*100, 1) if e_scores else None,
             })
 
-        ranked = [e for e in exam_stats if e['avg_score'] is not None and e['corrected'] >= 2]
+        ranked = [e for e in exam_stats if e['avg_score'] is not None and e['corrected'] >= 5]     # une moyenne sur 2 ou 3 copies ne dit rien
         ranked.sort(key=lambda x: x['avg_score'], reverse=True)
+        k_rank = min(3, len(ranked) // 2)                                                          # jamais le même examen dans « meilleurs » et « plus bas »
 
         recent = session.query(ExamAttempt).filter(
             ExamAttempt.exam_id.in_(exam_ids),
-            ExamAttempt.corrected_at.isnot(None)
+            ExamAttempt.corrected_at.isnot(None), ExamAttempt.exam_seen_at.isnot(None)
         ).order_by(ExamAttempt.corrected_at.desc()).limit(10).all() if exam_ids else []
 
         recent_list = [{
@@ -8767,25 +8777,37 @@ def get_professor_analytics():
         #      via total_submitted/total_corrected, juste reformulé en ratio)
         #   4) étudiants / validation — taux de réussite (score ≥ 10),
         #      idem déjà calculé via overall_pass_rate
-        proctor_assignments = session.query(ProctorAssignment).filter(
-            ProctorAssignment.exam_id.in_(exam_ids)
-        ).all() if exam_ids else []
-        distinct_proctors = {pa.proctor_id for pa in proctor_assignments}
-        students_per_proctor = round(len(proctor_assignments) / len(distinct_proctors), 1) if distinct_proctors else None
+        # Examens réellement tenus = au moins une copie affichée à un étudiant (un examen planifié ou jamais passé ne compte pas).
+        held = [e for e in exams if any(a.exam_id == e.id for a in all_attempts)]
+        held_ids = {e.id for e in held}
+        seen_by_exam = {}
+        for a in all_attempts:
+            seen_by_exam[a.exam_id] = seen_by_exam.get(a.exam_id, 0) + 1
 
-        eligible_per_exam = []
-        for exam in exams:
+        # 1) participants par surveillant : surveillants réellement affectés à chaque examen tenu (ExamProctor)
+        proctor_rows = session.query(ExamProctor.exam_id, ExamProctor.proctor_id).filter(ExamProctor.exam_id.in_(held_ids or {0})).all()
+        proctors_by_exam = {}
+        for ex_id, pid in proctor_rows:
+            proctors_by_exam.setdefault(ex_id, set()).add(pid)
+        distinct_proctors = {pid for ps in proctors_by_exam.values() for pid in ps}
+        proctor_slots = sum(len(ps) for ps in proctors_by_exam.values())
+        covered_participants = sum(seen_by_exam.get(ex_id, 0) for ex_id in proctors_by_exam)
+        students_per_proctor = round(covered_participants / proctor_slots, 1) if proctor_slots else None
+
+        # 2) participation : copies affichées / étudiants inscrits à l'UE, sur les examens tenus (rattrapages exclus des deux côtés)
+        eligible_per_exam = {}
+        for exam in held:
             if exam.makeup_of_id:
                 continue                      # rattrapage : étudiants choisis, pas tous les inscrits de l'UE
             ec = exam.subject.ec if exam.subject else None
             if ec and ec.ue_id:
-                n = (session.query(StudentUEEnrollment).join(User, User.id == StudentUEEnrollment.student_id)
+                eligible_per_exam[exam.id] = (session.query(StudentUEEnrollment).join(User, User.id == StudentUEEnrollment.student_id)
                      .filter(StudentUEEnrollment.ue_id == ec.ue_id, User.role == UserRole.STUDENT).count())   # étudiants seulement (pas le personnel inscrit pour des tests)
-                eligible_per_exam.append(n)
-        total_eligible = sum(eligible_per_exam)
+        total_eligible = sum(eligible_per_exam.values())
+        participants_counted = sum(seen_by_exam.get(i, 0) for i in eligible_per_exam)
         avg_eligible_per_exam = round(total_eligible / len(eligible_per_exam), 1) if eligible_per_exam else None
-        avg_attempts_per_exam = round(len(all_attempts) / len(exams), 1) if exams else None
-        participation_rate = round(len(all_attempts) / total_eligible * 100, 1) if total_eligible else None
+        avg_attempts_per_exam = round(len(all_attempts) / len(held), 1) if held else None
+        participation_rate = round(participants_counted / total_eligible * 100, 1) if total_eligible else None
 
         grading_completion_rate = round(len(all_scores) / len(submitted) * 100, 1) if submitted else None
         pass_count = sum(1 for s in all_scores if s >= 10)
@@ -8793,7 +8815,9 @@ def get_professor_analytics():
 
         ratios = {
             'students_per_proctor': {
-                'total_assignments': len(proctor_assignments),
+                'participants':       covered_participants,
+                'proctor_slots':      proctor_slots,
+                'exams_with_proctors': len(proctors_by_exam),
                 'distinct_proctors':  len(distinct_proctors),
                 'avg':                students_per_proctor,
             },
@@ -8801,6 +8825,9 @@ def get_professor_analytics():
                 'avg_eligible':       avg_eligible_per_exam,
                 'avg_attempts':       avg_attempts_per_exam,
                 'participation_rate': participation_rate,
+                'participants':       participants_counted,
+                'total_eligible':     total_eligible,
+                'exams_counted':      len(eligible_per_exam),
             },
             'students_per_grade': {
                 'total_submitted':  len(submitted),
@@ -8817,14 +8844,15 @@ def get_professor_analytics():
         session.close()
         return jsonify({
             'total_exams':      len(exams),
+            'exams_held':       len(held),
             'status_counts':    status_counts,
             'total_attempts':   len(all_attempts),
             'total_submitted':  len(submitted),
             'total_corrected':  len(all_scores),
             'overall_avg':      round(sum(all_scores)/len(all_scores), 2) if all_scores else None,
             'overall_pass_rate':round(sum(1 for s in all_scores if s >= 10)/len(all_scores)*100, 1) if all_scores else None,
-            'top_exams':        ranked[:3],
-            'bottom_exams':     ranked[-3:][::-1] if len(ranked) >= 3 else [],
+            'top_exams':        ranked[:k_rank],
+            'bottom_exams':     ranked[len(ranked) - k_rank:][::-1] if k_rank else [],
             'recent_corrections': recent_list,
             'exam_stats':       exam_stats,
             'ratios':           ratios,

@@ -1102,6 +1102,7 @@ OPENAPI_SPEC = {
                     "type": "object",
                     "properties": {
                         "total_users":           {"type": "integer"},
+                        "total_autres":          {"type": "integer", "description": "Administrateurs, responsables d'examen et superviseurs (total_users = étudiants + professeurs + surveillants + total_autres)"},
                         "total_students":        {"type": "integer"},
                         "total_professors":      {"type": "integer"},
                         "total_surveillants":    {"type": "integer"},
@@ -4267,7 +4268,11 @@ OPENAPI_SPEC = {
                 "total": 1230, "filtered_total": 1230, "page": 1, "pages": 25, "per_page": 50}}}}}
         }},
         "/api/professor/analytics": {"get": {
-            "tags": ["Tableaux de bord"], "summary": "Analytique du professeur — notes, taux de réussite, évolution",
+            "tags": ["Tableaux de bord"], "summary": "Analytique des examens en ligne (professeur ; tous les examens pour admin / responsable)",
+            "description": ("Chiffres fondés sur les copies réellement affichées à un étudiant (exam_seen_at). Les examens du « Pôle de Test » sont exclus. "
+                            "exams_held = examens avec au moins une copie ; ratios.students_per_proctor = participants / affectations de surveillant (ExamProctor) des examens tenus ; "
+                            "ratios.students_per_exam.participation_rate = copies affichées / étudiants inscrits à l'UE, rattrapages exclus ; "
+                            "top_exams et bottom_exams : examens avec au moins 5 copies corrigées, jamais le même examen dans les deux listes."),
             "responses": {"200": {"description": "Données analytiques"}}
         }},
 

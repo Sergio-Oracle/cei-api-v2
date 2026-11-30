@@ -2815,7 +2815,7 @@ OPENAPI_SPEC = {
         "/api/exam_attempts/{attempt_id}/pending_messages": {"get": {
             "tags": ["Proctoring"],
             "summary": "Messages en attente pour l'étudiant (polling côté étudiant)",
-            "description": "L'interface étudiant appelle cet endpoint toutes les 5 secondes pour recevoir les avertissements du surveillant.",
+            "description": "L'interface étudiant appelle cet endpoint toutes les 5 secondes pour recevoir les avertissements du surveillant. Une « fin d'appel » (type end_call) antérieure à une sonnerie plus récente (appel rappelé entre-temps) n'est plus livrée : elle coupait le nouvel appel de l'étudiant (30/11/2026).",
             "parameters": [
                 {"name": "attempt_id", "in": "path", "required": True, "schema": {"type": "integer"}},
                 {"name": "since", "in": "query", "schema": {"type": "string", "format": "date-time"}, "description": "ISO datetime — retourne uniquement les messages après cette date"}

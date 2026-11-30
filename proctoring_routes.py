@@ -1282,10 +1282,19 @@ def get_pending_messages(attempt_id):
             last_call and last_call.event_type == 'teacher_private_call'
             and last_call.timestamp and (now - last_call.timestamp).total_seconds() <= CALL_RING_SECONDS
         )
+        # Dernière sonnerie : une « fin d'appel » antérieure à une sonnerie plus récente concerne un appel déjà remplacé. Elle n'est plus livrée : arrivée jusqu'à 30 s
+        # plus tard (relève), elle coupait le NOUVEL appel de l'étudiant (test CEI Examen du 30/11/2026 : coupure 10 à 20 s après chaque rappel du surveillant).
+        last_ring = session.query(ExamActivityLog).filter(
+            ExamActivityLog.attempt_id == attempt_id,
+            ExamActivityLog.event_type == 'teacher_private_call',
+        ).order_by(ExamActivityLog.timestamp.desc(), ExamActivityLog.id.desc()).first()
         messages = []
         for log in logs:
             if log.event_type == 'teacher_private_call' and not (call_open and log.id == last_call.id):
                 continue          # appel terminé, remplacé par un autre ou resté sans réponse trop longtemps
+            if (log.event_type == 'teacher_end_call' and last_ring is not None and log.timestamp is not None and last_ring.timestamp is not None
+                    and (last_ring.timestamp, last_ring.id) > (log.timestamp, log.id)):
+                continue          # fin d'un appel déjà remplacé par un rappel
             try:
                 data = json.loads(log.event_data)
                 messages.append({

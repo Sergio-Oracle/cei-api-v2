@@ -427,6 +427,32 @@ def s7_evenements_une_fois(br):
     check("aucune exception de page pendant tout le scénario", not errs7, errs7[:2])
     for x in (st, sv): x.context.close()
 
+def s12_rappel_apres_fin_d_appel(br):
+    print("\n== 12. Le surveillant rappelle juste après avoir raccroché : le NOUVEL appel ne doit pas être coupé par l'ancienne « fin d'appel » (test CEI Examen du 30/11) ==")
+    name = 'ZZ RG appel1'; errs = []
+    st = new_ctx(br, perms=('camera', 'microphone', 'notifications')); login(st, ctx['students']['appel1']); start_exam(st); st.wait_for_timeout(5000)
+    sv = new_ctx(br)
+    for pg_ in (st, sv): pg_.on('pageerror', lambda e: errs.append(str(e)[:160]))
+    login(sv, ctx['adm']); sv.goto(f"{BASE}/proctor/monitor/{ctx['exam']}"); sv.wait_for_timeout(12000)
+    def appeler(k):
+        ok = sv.evaluate(CLICK_IN_CARD, [name, 'Appel privé'])
+        if not ok: sv.wait_for_timeout(8000); ok = sv.evaluate(CLICK_IN_CARD, [name, 'Appel privé'])      # la tuile n'apparaît qu'une fois la caméra de l'étudiant publiée
+        check(f"appel {k} : le surveillant appelle l'étudiant", ok, text(sv)[:300])
+        if not ok: return False
+        try: st.wait_for_selector('text=Appel du Surveillant', timeout=20000); st.locator('button:has-text("Accepter")').first.click(); st.wait_for_timeout(4000)
+        except Exception: check(f"appel {k} : l'étudiant reçoit et accepte", False); return False
+        en_cours = st.locator('text=Appel privé avec le surveillant').first.is_visible()
+        check(f"appel {k} : l'étudiant est en communication", en_cours); return en_cours
+    if appeler(1):
+        sv.locator('button:has-text("Terminer")').last.click(); sv.wait_for_timeout(1500)           # raccroche ; l'étudiant n'en est averti que par la relève (≤ 30 s)
+        if appeler(2):
+            st.wait_for_timeout(45000)                                                              # plus que la relève du serveur : c'est elle qui coupait le nouvel appel
+            check("appel 2 : toujours en communication APRÈS la relève (l'ancienne fin d'appel ne le coupe plus)", st.locator('text=Appel privé avec le surveillant').first.is_visible())
+            sv.locator('button:has-text("Terminer")').last.click(); st.wait_for_timeout(45000)
+            check("la vraie fin de l'appel 2 est bien appliquée chez l'étudiant", not st.locator('text=Appel privé avec le surveillant').first.is_visible())
+    check("aucune exception de page pendant tout le scénario", not errs, errs[:2])
+    for x in (st, sv): x.context.close()
+
 def s4_remise_et_autorisations(br):
     print('\n== 4. Remise de la copie sur réseau instable, et autorisations refusées ==')
     pg = new_ctx(br); login(pg, ctx['students']['remise']); start_exam(pg); pg.wait_for_timeout(6000)
@@ -462,7 +488,7 @@ if __name__ == '__main__':
     with sync_playwright() as p:
         PWH.append(p)
         br = p.chromium.launch(executable_path=CHROME, headless=True, args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', f'--host-resolver-rules=MAP {HOST} 127.0.0.1', '--ignore-certificate-errors'])
-        for name, fn in (('1', s1_entree_et_reprise), ('2', s2_camera_et_abonnements), ('3', s3_test_technique), ('5', s5_test_poste_sans_connexion), ('6', s6_fermeture_au_clic), ('7', s7_evenements_une_fois), ('8', s8_etudiant_ne_commande_pas_les_autres), ('9', s9_interruption_breve_du_focus), ('10', s10_formules_et_maths), ('11', s11_code_avec_tests), ('4', s4_remise_et_autorisations)):
+        for name, fn in (('1', s1_entree_et_reprise), ('2', s2_camera_et_abonnements), ('3', s3_test_technique), ('5', s5_test_poste_sans_connexion), ('6', s6_fermeture_au_clic), ('7', s7_evenements_une_fois), ('8', s8_etudiant_ne_commande_pas_les_autres), ('9', s9_interruption_breve_du_focus), ('10', s10_formules_et_maths), ('11', s11_code_avec_tests), ('12', s12_rappel_apres_fin_d_appel), ('4', s4_remise_et_autorisations)):
             if only and name not in only: continue
             try: fn(br)
             except Exception as e: check(f'scénario {name} : exécution sans erreur', False, repr(e)[:900])

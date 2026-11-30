@@ -86,15 +86,31 @@ try:
     check("l'historique ancien n'est pas rejoué à l'ouverture de la page", all(m['message'] != 'ancien' for m in poll()))
     check("repère illisible : jamais tout l'historique", all(m['message'] != 'ancien' for m in poll('n-importe-quoi')))
 
+    print('\n== Rappel avant que l\'étudiant ait reçu la fin du premier appel (test CEI Examen, 30/11) ==')
+    def tw(kind, text, eid):
+        r = c.post(f'/api/exam_attempts/{at.id}/send_warning', headers=ha, json={'message': text, 'type': kind, 'eid': eid}); time.sleep(0.03); return r.status_code
+    base = poll(); since = base[-1]['timestamp'] if base else None
+    time.sleep(0.05); ea, eb = uuid.uuid4().hex[:20], uuid.uuid4().hex[:20]
+    tw('private_call', 'Appel privé initié par le surveillant', ea); tw('end_call', 'Appel privé terminé', 'end-' + ea); tw('private_call', 'Appel privé initié par le surveillant', eb)
+    ms = poll(since)
+    check("le rappel sonne", [m['eid'] for m in ms if m['type'] == 'private_call'] == [eb], [(m['type'], m['eid']) for m in ms])
+    check("la fin de l'ANCIEN appel n'est pas livrée (elle coupait le nouvel appel)", 'end_call' not in types(ms), types(ms))
+    check("… ni lors d'un rechargement de la page", 'end_call' not in types(poll()))
+    tw('end_call', 'Appel privé terminé', 'end-' + eb)
+    ms = poll(since)
+    check("la fin de l'appel EN COURS, elle, est bien livrée", [m['eid'] for m in ms if m['type'] == 'end_call'] == ['end-' + eb], [(m['type'], m['eid']) for m in ms])
+
     print('\n== Côté surveillant : demandes d\'appel ==')
     c.post(f'/api/exam_attempts/{at.id}/student_message', headers=hs, json={'message': '[DEMANDE_APPEL] Je souhaite poser une question verbalement au surveillant.'})
     T = f'/api/online_exams/{ex.id}/student_messages'
     r = c.get(T, headers=ha).get_json()['messages']
     check("le surveillant voit la demande", len(r) >= 1)
-    ts = r[0]['timestamp']
-    check("avec le repère (« Z »), plus rien de ce qu'il a déjà vu", c.get(T + f'?since={quote(ts)}', headers=ha).get_json()['messages'] == [])
+    ts = max(m['timestamp'] for m in r)        # la liste arrive du plus récent au plus ancien : le repère est le plus récent
+    seen = {m['log_id'] for m in r}             # depuis le 21/11 le serveur rejoue 15 s de recouvrement : le navigateur écarte ce qu'il a déjà vu par son identifiant
+    again = c.get(T + f'?since={quote(ts)}', headers=ha).get_json()['messages']
+    check("avec le repère (« Z »), rien de nouveau hors ce que le navigateur a déjà vu", [m for m in again if m['log_id'] not in seen] == [])
     time.sleep(0.05); c.post(f'/api/exam_attempts/{at.id}/student_message', headers=hs, json={'message': 'Une autre question'})
-    nxt = c.get(T + f'?since={quote(ts)}', headers=ha).get_json()['messages']
+    nxt = [m for m in c.get(T + f'?since={quote(ts)}', headers=ha).get_json()['messages'] if m['log_id'] not in seen]
     check("… seulement les nouveaux messages", len(nxt) == 1 and nxt[0]['message'] == 'Une autre question', nxt)
 
     print('\n== Correction planifiée (même cause : « Z » refusé par Python 3.10) ==')

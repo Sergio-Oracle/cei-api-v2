@@ -51,7 +51,7 @@ try:
     voice = [m for m in ms if m['type'] == 'call_request']; ended = [m for m in ms if m['type'] == 'call_ended']
     chk("« [DEMANDE_APPEL] … » devient une demande d'appel vocal (type call_request, motif voice)", len(voice) == 1 and voice[0]['reason'] == 'voice', voice)
     chk("… avec un texte lisible, sans crochets", voice and '[' not in voice[0]['message'] and 'appel vocal' in voice[0]['message'].lower(), voice)
-    chk("« [FIN_APPEL] … » devient une information de fin d'appel (type call_ended)", len(ended) == 1 and '[' not in ended[0]['message'], ended)
+    chk("« [FIN_APPEL] … » n'est PAS un message : absent de la liste du personnel (30/11/2026)", len(ended) == 0 and not [m for m in ms if 'appel privé' in m['message'].lower()], ended)
     chk("aucun message ne montre encore un marqueur entre crochets", not [m for m in ms if m['message'].lstrip().startswith('[')], [m['message'] for m in ms])
     chk("les messages ordinaires restent inchangés (type message)", [m for m in ms if m['message'] == 'Bonjour' and m['type'] == 'message'])
     s.add(ExamActivityLog(attempt_id=at.id, event_type='student_call_request', event_data=json.dumps({'message': 'reprise', 'student_name': 'ZZ stu'}))); s.commit()

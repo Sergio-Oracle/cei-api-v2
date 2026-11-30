@@ -1453,6 +1453,8 @@ def get_student_messages(exam_id):
             try:
                 d = json.loads(log.event_data)
                 text, kind, reason = _student_message_view(d.get('message', ''))
+                if kind == 'call_ended':
+                    continue          # 30/11/2026 : « a terminé l'appel privé » n'est pas un message d'étudiant : jamais dans la liste ni le compteur (reste dans le journal d'activité)
                 if log.event_type == 'student_call_request':
                     kind, reason = 'call_request', 'resume'
                 messages.append({

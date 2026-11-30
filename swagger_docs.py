@@ -2869,7 +2869,7 @@ OPENAPI_SPEC = {
             "responses": {"200": {"description": "{has_code, total, attempts: [{attempt_id, student_name, questions: [numéros]}]}"}, "403": {"description": "Accès non autorisé"}, "404": {"description": "Examen introuvable"}}
         }},
         "/api/online_exams/{exam_id}/student_messages": {"get": {
-            "tags": ["Surveillant"], "summary": "Messages des étudiants — vue surveillant/prof",
+            "tags": ["Surveillant"], "summary": "Messages des étudiants — vue surveillant/prof", "description": "Les « fin d'appel » postées par la page de l'étudiant ([FIN_APPEL]) ne sont pas des messages : elles ne figurent pas dans cette liste (elles restent dans le journal d'activité).",
             "parameters": [
                 {"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}},
                 {"name": "since", "in": "query", "schema": {"type": "string", "format": "date-time"}, "description": "Retourne uniquement les messages après cette date (reculée de 15 s : aucun message validé juste après un relevé n'est perdu ; le client écarte les messages déjà vus par log_id)"}

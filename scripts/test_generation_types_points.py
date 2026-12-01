@@ -68,6 +68,8 @@ dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, C, A, D\n2: 1-A, 2-B, 3
 check("classement différent, valeur différente, mot différent : les trois sont contestés", [x[0] for x in dg] == ['2', '3', '4'], dg)
 dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, C, A, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 109,6\n4: [sep]")
 check("valeur à l'arrondi près (109,6 pour 110 ± 1) et mot accepté en minuscules : pas de contestation", dg == [], dg)
+dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, C, A, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 110\n4: le token SEP")
+check("réponse courte plus longue qui contient une réponse acceptée (« le token SEP ») : même réponse, pas de contestation", dg == [], dg)
 dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: ?\n2: ?\n3: ?\n4: ?")
 check("« je ne sais pas » : jamais une contestation", dg == [], dg)
 

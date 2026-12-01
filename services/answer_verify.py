@@ -94,7 +94,9 @@ def _same(marker: str, a, k) -> bool:
         allowed = max(allowed, abs(value) * 0.005, 1e-9)                              # tolérance de lecture : arrondi de la seconde lecture
         return abs(a - value) <= allowed
     if marker == 'COURT':
-        return a in k                                                               # la réponse trouvée doit figurer parmi les réponses acceptées
+        # la réponse trouvée doit figurer parmi les réponses acceptées ; une réponse plus longue qui CONTIENT une réponse acceptée (ou l'inverse) est la même
+        # réponse formulée autrement : ce n'est pas une divergence de clé (« concaténation et projection » pour « concaténation »)
+        return a in k or any(x and (x in a or a in x) for x in k)
     return a == k
 
 

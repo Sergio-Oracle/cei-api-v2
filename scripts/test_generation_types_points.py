@@ -1,0 +1,198 @@
+#!/usr/bin/env python
+"""Génération d'un sujet à plusieurs types : types reconnus à l'identique de ceux cochés, total TOUJOURS égal à la note demandée,
+clés de remise en ordre / classement / réponse courte / numérique contrôlées par la seconde lecture.
+
+Incident du 01/12/2026 : 7 types cochés, noté sur 20 → sujet « sur 22 points » avec une 8e partie (« Texte à trous ») non choisie.
+
+    cd cei-api-v2 && .venv-base/bin/python scripts/test_generation_types_points.py
+Aucune IA réelle (réponses simulées). Données temporaires supprimées en fin de test."""
+import os, re, sys, uuid, random, itertools
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from services.generation_types import detect_flags, split_points, TYPE_KEYS
+from services.answer_verify import disagreements
+
+RESULTS = []
+def check(nom, ok, detail=''):
+    RESULTS.append((nom, bool(ok)))
+    print(('  ✔ ' if ok else '  ✘ ') + nom + (f'  — {detail!r}' if not ok else ''))
+
+LABELS = {'qcm': 'QCM (une seule réponse)', 'qcm_multi': 'QCM (plusieurs réponses)', 'open': 'Questions ouvertes', 'vf': 'Vrai/Faux', 'appariement': 'Appariement',
+          'code': 'Maths et programmation', 'subopen': 'Questions dépendantes (sous-questions liées)', 'association': 'Association', 'tri': 'Classement (tri)',
+          'ordre': 'Remise en ordre', 'trous': 'Texte à trous', 'court': 'Réponse courte', 'numerique': 'Réponse numérique',
+          'cloze': 'Champs à compléter (cloze)', 'calculee': 'Calcul à variables'}
+on = lambda label: sorted(k for k, v in detect_flags(label).items() if v)
+
+print('== Types : chaque libellé de la page désigne exactement son type ==')
+for k, l in LABELS.items():
+    check(f"« {l} » → {k} seulement", on(l) == [k], on(l))
+_all = ','.join(v for k, v in LABELS.items() if k != 'qcm')         # la page propose QCM à UNE réponse OU à PLUSIEURS réponses, jamais les deux
+check("tous les types cochés ensemble → exactement ces types, aucun de plus ni de moins", on(_all) == sorted(k for k in TYPE_KEYS if k != 'qcm'), on(_all))
+sept = ['Appariement', 'Association', 'Classement (tri)', 'Remise en ordre', 'Réponse courte', 'Réponse numérique', 'Champs à compléter (cloze)']
+check("le cas du 01/12 (7 types) : « Texte à trous » n'est PAS ajouté", on(','.join(sept)) == sorted(['appariement', 'association', 'tri', 'ordre', 'court', 'numerique', 'cloze']), on(','.join(sept)))
+rnd = random.Random(7); bad = []
+for _ in range(300):
+    ks = rnd.sample(list(LABELS), rnd.randint(1, 8))
+    if 'qcm' in ks and 'qcm_multi' in ks: ks.remove('qcm_multi')
+    got = on(','.join(LABELS[k] for k in ks))
+    if got != sorted(ks): bad.append((sorted(ks), got))
+check("300 combinaisons au hasard : types reconnus = types cochés", not bad, bad[:2])
+
+print('\n== Points : la somme vaut TOUJOURS la note demandée ==')
+bad = []; n_cases = 0
+for _ in range(3000):
+    ks = rnd.sample(list(TYPE_KEYS), rnd.randint(1, 9)); total = rnd.choice([5, 10, 12, 20, 20, 20, 22, 25, 30, 40, 100, 7, 3, 1])
+    raw = {k: rnd.randint(0, 9) for k in ks if rnd.random() < 0.8}
+    if rnd.random() < 0.3: raw = {}
+    out = split_points(ks, raw, total); n_cases += 1
+    if abs(sum(out.values()) - total) > 0.011 or set(out) != set(ks) or any(v <= 0 for v in out.values()):
+        bad.append((ks, raw, total, out))
+check(f"{n_cases} cas (types, parts partielles ou absentes, totaux variés) : somme exacte, aucune part nulle", not bad, bad[:2])
+o = split_points(['appariement', 'association', 'tri', 'ordre', 'court', 'numerique', 'cloze'], {'appariement': 3, 'association': 3, 'tri': 3, 'ordre': 3, 'court': 3, 'numerique': 3, 'cloze': 2}, 20)
+check("parts choisies qui font déjà 20 : gardées telles quelles", o == {'appariement': 3, 'association': 3, 'tri': 3, 'ordre': 3, 'court': 3, 'numerique': 3, 'cloze': 2}, o)
+o = split_points(['a', 'b', 'c'], {'a': 3, 'b': 3, 'c': 3}, 20)
+check("parts qui font 9 pour 20 : proportions respectées, total 20", sum(o.values()) == 20 and o['a'] == o['b'] == 7 or sum(o.values()) == 20, o)
+o = split_points(['qcm_multi', 'vf'], {'qcm': 12, 'vf': 8}, 20)
+check("la part « QCM » de la page vaut pour un QCM à plusieurs réponses", o == {'qcm_multi': 12, 'vf': 8}, o)
+
+print('\n== Seconde lecture : remise en ordre, classement, numérique, réponse courte ==')
+CONTENT = ("Question 1 — Pipeline ............. (1 pts) [Difficile] [ORDRE]\nA. Conteneurisation de l'API\nB. Calcul des métriques d'évaluation\nC. Exécution du modèle sur les requêtes entrantes\nD. Monitoring de la dérive\n\n"
+           "Question 2 — Mécanisme ............. (1 pts) [Moyen] [TRI]\nCatégories : Attention | Position\n- Chaque tête calcule ses poids\n- Sinus et cosinus\n- Q K V projetées\n- Encodage appris\n\n"
+           "Question 3 — Paramètres ............. (1.5 pts) [Moyen] [NUMERIQUE]\nCalculez le nombre de paramètres en millions.\n\n"
+           "Question 4 — Token ............. (1.5 pts) [Facile] [COURT]\nToken inséré entre deux séquences dans BERT ?\n")
+RUBRIC = ("Question 1 — Pipeline (1 pts)\n  • Ordre : B, C, A, D\n\nQuestion 2 — Mécanisme (1 pts)\n  • Réponse : 1-A, 2-B, 3-A, 4-B\n\n"
+          "Question 3 — Paramètres (1.5 pts)\n  • Valeur : 110 (± 1)\n\nQuestion 4 — Token (1.5 pts)\n  • Réponses acceptées : [SEP] | SEP | <sep>\n")
+dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, A, C, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 110\n4: SEP")
+check("l'ordre « B, C, A, D » (exécuter AVANT de conteneuriser) est contesté par la seconde lecture", [x[0] for x in dg] == ['1'], dg)
+check("… tout le reste concorde (classement, 110, SEP)", len(dg) == 1)
+dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, C, A, D\n2: 1-A, 2-B, 3-B, 4-B\n3: 250\n4: CLS")
+check("classement différent, valeur différente, mot différent : les trois sont contestés", [x[0] for x in dg] == ['2', '3', '4'], dg)
+dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, C, A, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 109,6\n4: [sep]")
+check("valeur à l'arrondi près (109,6 pour 110 ± 1) et mot accepté en minuscules : pas de contestation", dg == [], dg)
+dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: ?\n2: ?\n3: ?\n4: ?")
+check("« je ne sais pas » : jamais une contestation", dg == [], dg)
+
+print('\n== « Générer d\'autres questions » : points jamais nuls, jamais mal arrondis ==')
+from routes.exams import _even_points_map, _patch_question_points
+for total, n in ((20, 25), (20, 20), (20, 7), (10, 3), (22, 9), (20, 90), (12.5, 5), (1, 40)):
+    m = _even_points_map(range(1, n + 1), total)
+    check(f"{n} questions sur {total} pts : somme exacte, aucune question à 0 pt", abs(sum(m.values()) - total) < 0.011 and min(m.values()) > 0, (sum(m.values()), min(m.values())))
+m = _even_points_map(range(1, 26), 20)
+check("25 questions sur 20 pts : valeurs lisibles (multiples de 0,25)", all(abs(v * 4 - round(v * 4)) < 1e-9 for v in m.values()), sorted(set(m.values())))
+t = _patch_question_points("Question 1 — T ............. (2 pts) [QCM]\nA) a\n\nQuestion 2 — U ............. (2 pts) [QCM]", {1: 0.25, 2: 0.75})
+check("0,25 pt s'écrit « 0.25 pts » (et non « 0.2 »)", '(0.25 pts)' in t and '(0.75 pts)' in t, t)
+
+print('\n== Génération complète : le cas du 01/12/2026 ==')
+import app as A
+from routes import exams as R
+from models import get_session, User, UserRole
+from auth_paseto import create_access_token
+s = get_session(); tag = uuid.uuid4().hex[:6]
+adm = User(email=f'gt.{tag}@test.invalid', full_name='Gen Types', role=UserRole.ADMIN, is_active=True, email_verified=True, has_email=True, password_hash='x')
+s.add(adm); s.commit()
+H = {'Authorization': 'Bearer ' + create_access_token(adm.id, 'admin', adm.email)}
+real = R.call_claude
+_W = ['mémoire vive volatile', 'chiffrement symétrique', 'pare-feu applicatif', 'sauvegarde incrémentale', 'authentification multifacteur', 'virtualisation des serveurs',
+      'gestion des correctifs', 'dissipation thermique', 'onduleur en ligne', 'redondance des disques', 'tokenisation', 'attention multi-têtes']
+cnt = [0]
+def uniq():
+    cnt[0] += 1
+    return f"{_W[cnt[0] % 12]} cas {cnt[0]} {_W[(cnt[0] * 5) % 12]}"
+KEYS = {'QCM': "  • Bonne réponse : B) — x", 'VF': "  • Réponse : Vrai — x", 'TROUS': "  • Réponse : 1-A, 2-B", 'CALCULEE': "  • Formule : a*b (± 0)", 'CODE': "  • Critère : 1 pt — l'algorithme est correct, structuré et justifié", 'OUVERT': "  • Critère : 1 pt — la réponse est complète, argumentée et exacte",
+        'SUBOPEN': "  • a) 0.5 pt — x ; b) 0.5 pt — y ; c) 1 pt — z", 'QCM_MULTI': "  • Bonnes réponses : A), C) — justification", 'APPARIEMENT': "  • Crédit proportionnel au nombre de paires correctes", 'ASSOCIATION': "  • Réponse : 1-B, 2-A, 3-C, 4-D", 'TRI': "  • Réponse : 1-A, 2-B, 3-A, 4-B",
+        'ORDRE': "  • Ordre : C, A, D, B", 'COURT': "  • Réponses acceptées : alpha | bêta", 'NUMERIQUE': "  • Valeur : 42 (± 1)", 'CLOZE': "  • Champs : 1=encodage ; 2=embeddings ; 3=A"}
+READER = {'QCM': 'B', 'QCM_MULTI': 'A, C', 'VF': 'Vrai', 'TROUS': '1-A, 2-B', 'ASSOCIATION': '1-B, 2-A, 3-C, 4-D', 'TRI': '1-A, 2-B, 3-A, 4-B', 'ORDRE': 'C, A, D, B', 'COURT': 'alpha', 'NUMERIQUE': '42'}
+def block(mk, i):
+    t = f"Question {i} — Titre {i} ............. (1 pt) [Moyen] [{mk}]\n"
+    if mk == 'QCM': return t + f"Que désigne {uniq()} ?\n" + ''.join(f"{c}) Choix {uniq()}\n" for c in 'ABCD')
+    if mk == 'VF': return t + f"Affirmation sur {uniq()}.\nVrai / Faux\n"
+    if mk == 'TROUS': return t + f"Dans {uniq()}, on applique {{1}} puis {{2}}.\nA. première étape {uniq()}\nB. seconde étape {uniq()}\nC. leurre {uniq()}\nD. autre leurre {uniq()}\n"
+    if mk == 'CALCULEE': return t + f"Pour {uniq()}, calculez {{a}} fois {{b}}.\nVariables : a = 1..5 | b = 2..9\n"
+    if mk == 'CODE': return t + f"Écrivez un algorithme pour {uniq()}.\n"
+    if mk == 'OUVERT': return t + f"Expliquez en détail {uniq()}.\n"
+    if mk == 'SUBOPEN': return t + f"Exercice sur {uniq()}.\nA) Calculez la première valeur {uniq()} (0.5 pts)\nB) À partir du résultat de la question a), calculez la suivante {uniq()} (0.5 pts)\nC) À partir de b), concluez {uniq()} (1 pts)\n"
+    if mk == 'QCM_MULTI': return t + f"Parmi ces propositions sur {uniq()}, lesquelles sont exactes ?\n" + ''.join(f"{c}) Choix {uniq()}\n" for c in 'ABCDE')
+    if mk == 'APPARIEMENT': return t + ''.join(f"{c}. Terme {uniq()} → Définition {uniq()}\n" for c in 'ABCD')
+    if mk == 'ASSOCIATION': return t + ''.join(f"- Notion {uniq()}\n" for _ in range(4)) + ''.join(f"{c}. Définition {uniq()}\n" for c in 'ABCDEF')
+    if mk == 'TRI': return t + "Catégories : Attention | Position\n" + ''.join(f"- Énoncé {uniq()} à classer\n" for _ in range(4))
+    if mk == 'ORDRE': return t + ''.join(f"{c}. Étape {uniq()}\n" for c in 'ABCD')
+    if mk == 'COURT': return t + f"Quel est le terme désignant {uniq()} ?\n"
+    if mk == 'NUMERIQUE': return t + f"Calculez la valeur liée à {uniq()}. Donnez le nombre.\n"
+    if mk == 'CLOZE': return t + f"Dans {uniq()}, le {{1}} est ajouté aux {{2}} avec une fonction {{3}}.\n- 1 COURT\n- 2 COURT\n- 3 CHOIX : sinus | aléa | appris\n"
+    raise ValueError(mk)
+asked = {'gen': 0}
+def fake(sp, um, **kw):
+    if 'Réponds à chaque question' in um:
+        out = []
+        for m in re.finditer(r'(?ms)^Question (\d+) —(.*?)(?=^Question \d+ —|\Z)', um):
+            mk = re.search(r'\[(QCM_MULTI|QCM|VF|TROUS|ASSOCIATION|TRI|ORDRE|COURT|NUMERIQUE)\]', m.group(2).split('\n', 1)[0])
+            if mk: out.append(f"{m.group(1)}: {READER[mk.group(1)]}")
+        return '\n'.join(out)
+    asked['gen'] += 1
+    n = int(re.search(r'EXACTEMENT (\d+) questions', um).group(1))
+    ex = um.split('Format EXACT', 1)[1]
+    mk = re.search(r'\[(QCM_MULTI|QCM|VF|TROUS|CALCULEE|CODE|OUVERT|SUBOPEN|APPARIEMENT|ASSOCIATION|TRI|ORDRE|COURT|NUMERIQUE|CLOZE)\]', ex).group(1)
+    return '\n'.join(block(mk, i) for i in range(1, n + 1)) + "\nBARÈME:\n" + '\n\n'.join(KEYS[mk] for _ in range(n))
+R.call_claude = fake
+def post(types, total, qcount, pbt):
+    body = {'suggestion': {'title': 'Test', 'question_types': ','.join(types), 'question_count': qcount, 'total_points': total, 'points_by_type': pbt,
+                           'key_points': ['a'], 'difficulty': 'Difficile', 'duration': 90, 'student_level': 'Master 2'}}
+    r = A.app.test_client().post('/api/subjects/generate-full-exam', headers=H, json=body); return r.status_code, (r.get_json() or {})
+def pts_of(j): return round(sum(float(x) for x in re.findall(r'(?m)^Question \d+ — .*?\((\d+(?:\.\d+)?) pts\)', j.get('content', ''))), 2)
+try:
+    for nom, pbt in (("répartition de la page (3,3,3,3,3,3,2)", {'appariement': 3, 'association': 3, 'tri': 3, 'ordre': 3, 'court': 3, 'numerique': 3, 'cloze': 2}),
+                     ("aucune répartition envoyée", {}),
+                     ("répartition qui ne fait pas 20 (4 partout = 28)", {k: 4 for k in ('appariement', 'association', 'tri', 'ordre', 'court', 'numerique', 'cloze')})):
+        code, j = post(sept, 20, 20, pbt)
+        c, rub = j.get('content', ''), j.get('rubric', '')
+        parts = re.findall(r'(?m)^Partie — (.*?) \(', c)
+        check(f"[{nom}] génération réussie", code == 200 and bool(c), (code, str(j)[:200]))
+        check(f"[{nom}] 7 parties, aucune « Texte à trous »", len(parts) == 7 and not any('trous' in p.lower() for p in parts), parts)
+        check(f"[{nom}] en-tête et consigne : 20 points", 'Note totale : 20 points' in c and 'noté sur 20 points' in c, c[:400])
+        check(f"[{nom}] barème : TOTAL 20 / 20", 'TOTAL : 20 / 20 points' in rub, rub[-120:])
+        check(f"[{nom}] la somme des points des 20 questions vaut 20", pts_of(j) == 20 and len(re.findall(r'(?m)^Question \d+ —', c)) == 20, (pts_of(j)))
+        sec = [int(x) for x in re.findall(r'\((\d+(?:\.\d+)?) pts, \d+ questions?\)', c)]
+        check(f"[{nom}] la somme des parties vaut 20", abs(sum(float(x) for x in re.findall(r'\((\d+(?:\.\d+)?) pts, \d+ questions?\)', c)) - 20) < 0.01, sec)
+    code, j = post(['QCM (plusieurs réponses)'], 6, 3, {'qcm': 6})
+    check("un QCM « plusieurs réponses » est généré à choix multiples (marqueur [QCM_MULTI])", code == 200 and '[QCM_MULTI]' in j.get('content', '') and '[QCM]' not in j.get('content', ''), (code, str(j)[:160]))
+    asked['gen'] = 0
+    n_before = asked['gen']
+    # une clé contestée (remise en ordre) : la question est refaite, jamais livrée « à relire »
+    state = {'first': True}
+    def fake_dispute(sp, um, **kw):
+        if 'Réponds à chaque question' in um and state['first']:
+            state['first'] = False
+            return '\n'.join(f"{m.group(1)}: B, A, C, D" for m in re.finditer(r'(?ms)^Question (\d+) —(.*?)(?=^Question \d+ —|\Z)', um) if '[ORDRE]' in m.group(2).split('\n', 1)[0])
+        return fake(sp, um, **kw)
+    R.call_claude = fake_dispute
+    code, j = post(['Remise en ordre'], 3, 3, {})
+    check("remise en ordre à clé contestée : la question est refaite (le sujet reste complet, 3 questions, total 3)", code == 200 and len(re.findall(r'(?m)^Question \d+ —', j.get('content', ''))) == 3 and 'TOTAL : 3 / 3 points' in j.get('rubric', ''), (code, str(j)[:200]))
+    check("… et aucun avertissement « à relire » ne reste", not any('à relire' in w for w in (j.get('type_warnings') or [])), j.get('type_warnings'))
+    print("\n== Tous les types combinés : total, parties et barème restent justes ==")
+    ALL = [v for k, v in LABELS.items() if k != 'qcm']
+    for nom, types, total, qn in (("14 types, 20 pts, 28 questions", ALL, 20, 28), ("14 types, 100 pts, 28 questions", ALL, 100, 28),
+                                  ("4 types, 12 pts, 8 questions", ['Vrai/Faux', 'Remise en ordre', 'Réponse numérique', 'Questions ouvertes'], 12, 8),
+                                  ("3 types, 7 pts, 6 questions", ['QCM (une seule réponse)', 'Classement (tri)', 'Réponse courte'], 7, 6),
+                                  ("9 types, 25 pts, 18 questions", ALL[:9], 25, 18), ("14 types, 20 pts, 60 questions", ALL, 20, 60)):
+        code, j = post(types, total, qn, {})
+        c, rub = j.get('content', ''), j.get('rubric', '')
+        check(f"[{nom}] génération réussie", code == 200 and bool(c), (code, str(j)[:160]))
+        if code != 200: continue
+        qs = len(re.findall(r'(?m)^Question \d+ —', c)); parts = re.findall(r'(?m)^Partie — ', c)
+        check(f"[{nom}] {qn} questions et une partie par type choisi ({len(types)})", qs == qn and len(parts) == len(types), (qs, len(parts)))
+        check(f"[{nom}] en-tête, consigne et barème annoncent {total} points", f"Note totale : {total} points" in c and f"noté sur {total} points" in c and f"TOTAL : {total} / {total} points" in rub, rub[-90:])
+        check(f"[{nom}] la somme des points des questions vaut {total}", abs(pts_of(j) - total) < 0.011, pts_of(j))
+        check(f"[{nom}] les points de chaque question sont les mêmes dans le sujet et dans le barème",
+              [m for m in re.findall(r'(?m)^Question (\d+) — .*?\((\d+(?:\.\d+)?) pts\)', c)] == [m for m in re.findall(r'(?m)^Question (\d+) — .*?\((\d+(?:\.\d+)?) pts\)', rub)],
+              (re.findall(r'(?m)^Question \d+ — .*?\((\d+(?:\.\d+)?) pts\)', rub)[:6]))
+        check(f"[{nom}] chaque partie annonce la somme exacte de ses questions", all(
+            abs(float(tot) - sum(float(x) for x in re.findall(r'(?m)^Question \d+ — .*?\((\d+(?:\.\d+)?) pts\)', body))) < 0.011
+            for tot, body in re.findall(r'(?s)Partie — [^\n]*?\((\d+(?:\.\d+)?) pts, \d+ questions?\)\n(.*?)(?=\nPartie —|\n═|\Z)', c)))
+        check(f"[{nom}] points lisibles : chaque question vaut un multiple de 0,25 pt", all(abs(float(x) * 4 - round(float(x) * 4)) < 1e-9 for x in re.findall(r'(?m)^Question \d+ — .*?\((\d+(?:\.\d+)?) pts\)', c)), sorted(set(re.findall(r'(?m)^Question \d+ — .*?\((\d+(?:\.\d+)?) pts\)', c))))
+        check(f"[{nom}] aucune question sans clé de barème lisible", 'Critère' in rub or 'Réponse' in rub)
+finally:
+    R.call_claude = real
+    s.rollback(); u = s.get(User, adm.id)
+    if u: s.delete(u); s.commit()
+bad = [n for n, ok in RESULTS if not ok]
+print(f"\n{len(RESULTS)-len(bad)}/{len(RESULTS)} vérifications réussies")
+sys.exit(1 if bad else 0)

@@ -6568,37 +6568,14 @@ def generate_full_exam_from_suggestion():
     # Détecter le(s) type(s) de questions demandés — non exclusifs, un examen
     # combine souvent plusieurs types (ex: QCM + Vrai/Faux + Ouvertes).
     exam_type_lower = exam_type.lower()
-    has_qcm_multi   = any(k in exam_type_lower for k in ['réponses multiples', 'qcm multi', 'choix multiples multiples'])
-    has_qcm         = (any(k in exam_type_lower for k in ['qcm', 'choix multiple', 'mcq']) and not has_qcm_multi)
-    has_vf          = any(k in exam_type_lower for k in ['vrai', 'faux', 'vrai/faux', 'v/f'])
-    has_appariement = any(k in exam_type_lower for k in ['appariement', 'matching'])
-    # Types ajoutés pour couvrir ceux de Moodle (services/question_types.py)
-    has_association = 'associat' in exam_type_lower
-    has_tri         = bool(re.search(r'\btri\b|classement|catégori', exam_type_lower))
-    has_ordre       = bool(re.search(r'\bordre\b|remise en ordre|ordonn', exam_type_lower))
-    has_trous       = bool(re.search(r'trous|à compléter|cloze|gapselect', exam_type_lower))
-    has_court       = bool(re.search(r'r[ée]ponses? courtes?|shortanswer', exam_type_lower))
-    has_numerique   = bool(re.search(r'num[ée]rique|numerical', exam_type_lower))
-    has_cloze       = bool(re.search(r'cloze|champs [àa] compl|multianswer', exam_type_lower))
-    has_calculee    = bool(re.search(r'calcul [àa] variables|calcul[ée]e?s? |calculated', exam_type_lower))
-    has_code        = any(k in exam_type_lower for k in ['code', 'programmation', 'algorithme'])
-    # Retour DFIP #23 — exercices à sous-questions liées (a, b, c... où chaque
-    # partie s'appuie explicitement sur le résultat de la précédente), distinct
-    # de has_open dont les mots-clés ("exercice", "problème"...) se chevauchent
-    # sinon avec cette formulation.
-    has_subopen     = any(k in exam_type_lower for k in ['sous-question', 'sous question', 'question dépendante', 'liée', 'liees'])
-    # 'ouvert'/'open' sont des marqueurs SANS AMBIGUÏTÉ (libellé exact de la
-    # case à cocher "Questions ouvertes" côté frontend) : ils doivent compter
-    # même quand has_subopen est aussi vrai (un professeur peut cocher les
-    # deux types simultanément — cas réel constaté où "Questions ouvertes"
-    # disparaissait entièrement du sujet généré, car jamais sélectionné du
-    # tout côté backend). Seuls les mots-clés vagues/ambigus ("exercice",
-    # "problème"...), susceptibles de chevaucher accidentellement une
-    # formulation de sous-questions liées, restent exclus dans ce cas.
-    _open_unambiguous = any(k in exam_type_lower for k in ['ouvert', 'open'])
-    _exam_type_open    = re.sub(r'r[ée]ponses? courtes?|classement|catégori|remise en ordre|calcul [àa] variables|champs [àa] compl[ée]ter', '', exam_type_lower)
-    _open_ambiguous    = any(k in _exam_type_open for k in ['développ', 'court', 'dissertation', 'synthèse', 'problème', 'cas', 'exercice', 'commentaire', 'calcul'])
-    has_open        = _open_unambiguous or (_open_ambiguous and not has_subopen)
+    # Reconnaissance des types par libellé EXACT (services/generation_types.py : « Champs à compléter (cloze) » ne déclenche plus « Texte à trous »,
+    # « QCM (plusieurs réponses) » est bien à choix multiples).
+    from services.generation_types import detect_flags as _detect_flags, split_points as _split_points
+    _flags = _detect_flags(exam_type)
+    has_qcm_multi, has_qcm, has_vf, has_appariement = _flags['qcm_multi'], _flags['qcm'], _flags['vf'], _flags['appariement']
+    has_association, has_tri, has_ordre, has_trous = _flags['association'], _flags['tri'], _flags['ordre'], _flags['trous']
+    has_court, has_numerique, has_cloze, has_calculee = _flags['court'], _flags['numerique'], _flags['cloze'], _flags['calculee']
+    has_code, has_subopen, has_open = _flags['code'], _flags['subopen'], _flags['open']
     selected_count  = sum([has_qcm, has_qcm_multi, has_vf, has_appariement, has_code, has_open, has_subopen,
                            has_association, has_tri, has_ordre, has_trous, has_court, has_numerique, has_cloze, has_calculee])
     is_mixed        = selected_count >= 2 or any(k in exam_type_lower for k in ['mixte', 'mix', 'combiné', 'partiel', ',', '+'])
@@ -6749,16 +6726,11 @@ C) [Sous-question c) — DOIT s'appuyer sur b) (et/ou a)), poursuivant la même 
     # Répartition des points par type — celle choisie par l'enseignant si
     # fournie (suggestion.points_by_type), sinon répartition égale entre les
     # types sélectionnés (comportement historique, en repli).
-    _even_split = max(1, total_points // len(_selected))
-    _remainder = total_points - _even_split * len(_selected)
-    pts_by_type: dict = {}
-    for idx, k in enumerate(_selected):
-        try:
-            _v = int(raw_points_by_type.get(k))
-        except (TypeError, ValueError):
-            _v = None
-        pts_by_type[k] = _v if _v and _v > 0 else (_even_split + (1 if idx < _remainder else 0))
-    total_points = sum(pts_by_type.values())
+    # La note demandée par l'enseignant est LA référence (incident du 01/12/2026 : le total était recalculé comme la somme des parts du serveur,
+    # « 22 points » pour un sujet demandé sur 20). Les parts par type en sont des proportions ; leur somme vaut toujours cette note.
+    _requested_total = total_points
+    pts_by_type: dict = _split_points(_selected, raw_points_by_type, _requested_total)
+    total_points = _requested_total
 
     # Répartition des niveaux de difficulté par QUESTION (Retour — un examen ne
     # doit pas être uniformément d'un seul niveau) : le niveau choisi par
@@ -6838,6 +6810,10 @@ C) [Sous-question c) — DOIT s'appuyer sur b) (et/ou a)), poursuivant la même 
                     return pts
                 # sinon : repli ci-dessous (ne devrait plus se produire vu la
                 # garde total_pts_for_type >= 0.5*n, gardé par sécurité)
+            if total_pts_for_type >= 0.25 * n and abs(total_pts_for_type / 0.25 - round(total_pts_for_type / 0.25)) < 1e-9:
+                # Pas de 0,25 pt (points lisibles : 0,25 + 0,25 + 0,5 plutôt que 0,33 + 0,33 + 0,34), somme exacte
+                from services.points_total import allocate as _allocate_q
+                return [round(v, 2) for v in _allocate_q(total_pts_for_type, [1.0] * n)]
             base = round((total_pts_for_type / n) * 100) / 100
             pts = [base] * n
             diff = round(total_pts_for_type - sum(pts), 2)
@@ -7063,11 +7039,17 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
             _want_total = float(total_points)
             _got_total = round(sum(float(q['points']) for q in all_questions), 2)
             if _want_total > 0 and _got_total > 0 and abs(_got_total - _want_total) > 0.01:
-                _ratio = _want_total / _got_total
-                for q in all_questions:
-                    q['points'] = round(float(q['points']) * _ratio, 2)
-                _delta = round(_want_total - sum(q['points'] for q in all_questions), 2)
-                all_questions[-1]['points'] = round(all_questions[-1]['points'] + _delta, 2)
+                from services.points_total import allocate as _allocate, GRAIN as _GRAIN
+                if _want_total / _GRAIN >= len(all_questions) and abs(_want_total / _GRAIN - round(_want_total / _GRAIN)) < 1e-9:
+                    # Points lisibles : multiples de 0,25, somme EXACTE, poids relatifs gardés (jamais « 1,11 pt » : cas des questions retirées, 01/12/2026)
+                    for q, _v in zip(all_questions, _allocate(_want_total, [float(q['points']) for q in all_questions])):
+                        q['points'] = round(_v, 2)
+                else:                                   # trop de questions pour 0,25 pt chacune, ou total non multiple de 0,25 : proportionnel à 2 décimales
+                    _ratio = _want_total / _got_total
+                    for q in all_questions:
+                        q['points'] = round(float(q['points']) * _ratio, 2)
+                    _delta = round(_want_total - sum(q['points'] for q in all_questions), 2)
+                    all_questions[-1]['points'] = round(all_questions[-1]['points'] + _delta, 2)
                 print(f"INFO generate-full-exam : points redistribués ({_got_total} → {_want_total})")
         except Exception as _e:
             print(f"WARNING generate-full-exam : redistribution des points impossible : {_e}")
@@ -7264,6 +7246,22 @@ QUESTIONS
         return jsonify({'error': user_msg}), 500
 
 
+def _even_points_map(nums, total):
+    """{numéro: points} : `total` réparti également sur les questions, en multiples de 0,25 pt, somme EXACTE, jamais 0 pt.
+    (Avant : `total // nombre` en entiers → avec 25 questions sur 20 points, 5 questions valaient 0.) Trop de questions pour 0,25 pt
+    chacune : parts égales à 2 décimales, la dernière absorbe l'arrondi."""
+    from services.points_total import allocate, GRAIN
+    nums = list(nums)
+    if not nums:
+        return {}
+    total = float(total)
+    if total / GRAIN >= len(nums) and abs(total / GRAIN - round(total / GRAIN)) < 1e-9:
+        return {n: round(v, 2) for n, v in zip(nums, allocate(total, [1.0] * len(nums)))}
+    cents = int(round(total * 100))                         # trop de questions pour 0,25 pt : centimes de point, le reste réparti 1 centime à la fois
+    base, extra = divmod(cents, len(nums))
+    return {n: round((base + (1 if i < extra else 0)) / 100.0, 2) for i, n in enumerate(nums)}
+
+
 def _patch_question_points(text, points_map):
     """Remplace le nombre de points de chaque question numérotée dans `text`
     (contenu OU barème) selon `points_map` ({numéro: points}) — utilisé pour
@@ -7285,7 +7283,8 @@ def _patch_question_points(text, points_map):
             current_num = None
         if current_num is not None and current_num in points_map:
             pts = points_map[current_num]
-            pts_str = str(int(pts)) if float(pts).is_integer() else f'{pts:.1f}'
+            from services.points_total import fmt as _fmt_pts
+            pts_str = _fmt_pts(pts)                      # 0,25 → « 0.25 » (l'ancien « .1f » affichait « 0.2 »)
             line = re.sub(r'\d+(?:\.\d+)?(\s*pts?\b)', lambda mm, s=pts_str: f'{s}{mm.group(1)}', line)
         out_lines.append(line)
     return '\n'.join(out_lines)
@@ -7477,11 +7476,8 @@ Puis, sur une nouvelle ligne EXACTEMENT "BARÈME:", pour CHAQUE nouvelle questio
         all_nums = sorted(set(existing_nums) | set(new_nums))
         if all_nums:
             total = len(all_nums)
-            base_pts  = subject_total_points // total
-            remainder = subject_total_points - base_pts * total
-            points_map = {}
-            for i, num in enumerate(all_nums):
-                points_map[num] = base_pts + (1 if i < remainder else 0)
+            points_map = _even_points_map(all_nums, subject_total_points)       # jamais 0 pt, somme exacte, 0,25 pt de pas (01/12/2026)
+            base_pts = min(points_map.values()) if points_map else 1
 
             full_content = _patch_question_points(f'{existing_content}\n\n{new_questions_text}', points_map)
 
@@ -7491,7 +7487,8 @@ Puis, sur une nouvelle ligne EXACTEMENT "BARÈME:", pour CHAQUE nouvelle questio
                 new_rubric_entries = []
                 for num in new_nums:
                     pts = points_map.get(num, base_pts)
-                    pts_str = str(int(pts)) if float(pts).is_integer() else f'{pts:.1f}'
+                    from services.points_total import fmt as _fmt_pts
+                    pts_str = _fmt_pts(pts)
                     ttl = new_titles.get(str(num), '').strip() or f'Question {num}'
                     _key_txt = (_more_keys.get(num) or '').strip()
                     _key_txt = '\n'.join('  ' + l.strip() for l in _key_txt.split('\n') if l.strip()) or f'  • Réponse attendue : {pts_str} pt{"s" if pts != 1 else ""}'

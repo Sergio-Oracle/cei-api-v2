@@ -11,7 +11,7 @@ la vérification échoue (IA indisponible, réponse illisible), aucune alerte n'
 import re
 
 _Q_RE = re.compile(r'(?ms)^[ \t]*Question\s+(\d{1,3})\s*[—\-–:.](.*?)(?=^[ \t]*Question\s+\d{1,3}\s*[—\-–:.]|^[ \t]*Partie\s+[—\-–]|^[ \t]*[═=─]{5,}|\Z)')
-_MARK_RE = re.compile(r'\[(QCM_MULTI|QCM|VF|TROUS|ASSOCIATION)\]', re.I)
+_MARK_RE = re.compile(r'\[(QCM_MULTI|QCM|VF|TROUS|ASSOCIATION|TRI|ORDRE|NUMERIQUE|COURT)\]', re.I)
 _ANS_RE = re.compile(r'(?m)^[^\d\n]*?(\d{1,3})\s*[:=]\s*([^»\n]+?)\s*»?\s*$')      # tolère « [QCM] « 12: B » »
 MAX_QUESTIONS = 80
 
@@ -34,8 +34,16 @@ def _norm_key(marker: str, key: dict):
         return frozenset(str(x).upper() for x in key.get('letters') or [])
     if marker == 'VF' and key.get('type') == 'vf':
         return str(key.get('value', '')).strip().lower()
-    if marker in ('TROUS', 'ASSOCIATION') and key.get('pairs'):
+    if marker in ('TROUS', 'ASSOCIATION', 'TRI') and key.get('pairs'):
         return tuple(sorted((int(k), str(v).upper()) for k, v in key['pairs'].items()))
+    if marker == 'ORDRE' and key.get('order'):
+        return tuple(str(x).upper() for x in key['order'])                          # lettres du premier au dernier
+    if marker == 'NUMERIQUE' and key.get('number'):
+        n = key['number']
+        return ('num', float(n['value']), float(n.get('tol') or 0.0), bool(n.get('percent')))
+    if marker == 'COURT' and key.get('accepted'):
+        from services.question_types import norm_text
+        return frozenset(norm_text(a) for a in key['accepted'] if norm_text(a))
     return None
 
 
@@ -49,6 +57,16 @@ def _norm_answer(marker: str, raw: str):
     if marker == 'VF':
         m = re.search(r'\b(vrai|faux)\b', raw, re.I)
         return m.group(1).lower() if m else None
+    if marker == 'ORDRE':
+        letters = tuple(re.findall(r'\b([A-H])\b', raw.upper()))
+        return letters if len(letters) >= 2 else None
+    if marker == 'NUMERIQUE':
+        from services.question_types import parse_number
+        v = parse_number(raw)
+        return v
+    if marker == 'COURT':
+        from services.question_types import norm_text
+        return norm_text(raw) or None
     pairs = re.findall(r'(\d{1,2})\s*[-–—=:]\s*([A-Ha-h])\b', raw)
     return tuple(sorted((int(a), b.upper()) for a, b in pairs)) if pairs else None
 
@@ -58,7 +76,26 @@ def _show(marker: str, v) -> str:
         return ', '.join(sorted(v))
     if marker == 'VF':
         return v.capitalize()
+    if marker == 'ORDRE':
+        return ', '.join(v)
+    if marker == 'NUMERIQUE':
+        x = v[1] if isinstance(v, tuple) else v
+        return f"{x:g}".replace('.', ',')
+    if marker == 'COURT':
+        return ' | '.join(sorted(v)) if isinstance(v, (set, frozenset)) else str(v)
     return ', '.join(f"{a}-{b}" for a, b in v)
+
+
+def _same(marker: str, a, k) -> bool:
+    """La réponse de la seconde lecture `a` correspond-elle à la clé `k` ?"""
+    if marker == 'NUMERIQUE':
+        _, value, tol, percent = k
+        allowed = abs(value) * tol / 100.0 if percent else tol
+        allowed = max(allowed, abs(value) * 0.005, 1e-9)                              # tolérance de lecture : arrondi de la seconde lecture
+        return abs(a - value) <= allowed
+    if marker == 'COURT':
+        return a in k                                                               # la réponse trouvée doit figurer parmi les réponses acceptées
+    return a == k
 
 
 def disagreements(content: str, rubric: str, ask=None, only_nums=None) -> list:
@@ -84,8 +121,13 @@ def disagreements(content: str, rubric: str, ask=None, only_nums=None) -> list:
             "13: A, C\n"
             "14: Vrai\n"
             "15: 1-A, 2-C\n"
+            "16: C, A, D, B\n"
+            "17: 110\n"
+            "18: SEP\n"
             "(question à choix : la lettre ; à choix multiples : les lettres ; Vrai/Faux : Vrai ou Faux ; texte à trous ou association : "
-            "numéro du trou ou de l'élément, tiret, lettre de la proposition.)\n"
+            "numéro du trou ou de l'élément, tiret, lettre de la proposition ; classement en catégories : numéro de l'élément dans l'ordre où ils "
+            "sont listés (le premier est 1), tiret, lettre de la catégorie (A = la première) ; remise en ordre : les lettres des éléments du premier "
+            "au dernier, séparées par des virgules ; réponse numérique : le nombre seul ; réponse courte : le mot ou le nombre attendu.)\n"
             "Si tu n'es pas certain d'une réponse, écris par exemple « 16: ? ». N'écris rien d'autre.\n\n"
             + '\n\n'.join(txt for _, _, txt in todo))
         raw = ask(prompt) or ''
@@ -94,7 +136,7 @@ def disagreements(content: str, rubric: str, ask=None, only_nums=None) -> list:
         for n, mk, _ in todo:
             a = _norm_answer(mk, given.get(n))
             k = _norm_key(mk, keys.get(n))
-            if a is None or k is None or a == k:
+            if a is None or k is None or _same(mk, a, k):
                 continue
             out.append((n, mk, k, a))
         return out

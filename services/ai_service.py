@@ -442,13 +442,11 @@ def _describe_error(e: Exception) -> str:
     return str(e)
 
 
-_XELIA_FIRST_LABELS = ('subject-', 'generate-', 'verify-')     # étiquettes d'appels qui passent par Xelia AVANT la chaîne habituelle (Groq, Cerebras…)
-
-
 def call_ai(system_prompt: str, user_message: str,
             temperature: float = 0.2, max_tokens: int = 8192, fast: bool = False,
             label: str = '') -> str:
-    """Appel IA avec fallback automatique Anthropic → Gemini → Groq → Cerebras → OpenRouter → DeepSeek → Xelia → Ollama.
+    """Appel IA : Xelia TOUJOURS en premier (règle de l'UNCHK, 02/12/2026 : pour toute utilisation de l'IA dans CEI), puis en relais si Xelia est en panne
+    Anthropic → Gemini → Groq → Cerebras → OpenRouter → DeepSeek → Ollama. (AI_PRIMARY=chain : ancien ordre, pour essais et dépannage seulement.)
     Lève une Exception si tous les fournisseurs sont indisponibles.
     `fast=True` utilise le modèle Ollama rapide (OLLAMA_MODEL_FAST) plutôt que
     le modèle lourd — pour les tâches courtes où le modèle par défaut est trop
@@ -472,16 +470,18 @@ def call_ai(system_prompt: str, user_message: str,
     anthropic_err = gemini_err = deepseek_err = None
 
     try:
-        # Service de correction : Xelia d'abord (capacité propre à l'UNCHK, sans limite de débit ni coupure), puis la
-        # chaîne habituelle de fournisseurs si Xelia échoue. Réglé par AI_PRIMARY=xelia dans ce seul processus.
-        if (os.getenv('AI_PRIMARY', '').lower() == 'xelia' or label.startswith(_XELIA_FIRST_LABELS)) and _xelia_key and _xelia_url:   # création de sujets (assistant, génération complète, ajout de questions) et relecture de leurs clés : Xelia d'abord, sans limite (02/12/2026)
+        # Xelia d'abord pour TOUT appel IA (capacité propre à l'UNCHK, sans limite de débit ni coupure) ; les autres fournisseurs ne servent que de relais en cas de
+        # panne de Xelia. Seul AI_PRIMARY=chain (essais, dépannage) rétablit l'ancien ordre.
+        _xelia_tried = False
+        if os.getenv('AI_PRIMARY', '').lower() != 'chain' and _xelia_key and _xelia_url:
+            _xelia_tried = True
             _t0 = time.monotonic()
             try:
                 result = _call_xelia(system_prompt, user_message, temperature, max_tokens, fast=fast)
                 print(f"INFO {_tag}Xelia (prioritaire) OK — {time.monotonic()-_t0:.1f}s")
                 return result
             except Exception as e:
-                print(f"WARNING {_tag}Xelia (prioritaire) échec ({time.monotonic()-_t0:.1f}s) → chaîne habituelle : {_describe_error(e)}")
+                print(f"WARNING {_tag}Xelia (prioritaire) échec ({time.monotonic()-_t0:.1f}s) → relais : {_describe_error(e)}")
 
         if _anthropic_client:
             _t0 = time.monotonic()
@@ -538,9 +538,9 @@ def call_ai(system_prompt: str, user_message: str,
                 return result
             except Exception as e:
                 deepseek_err = str(e)
-                print(f"WARNING {_tag}DeepSeek échec ({time.monotonic()-_t0:.1f}s) → Xelia : {_describe_error(e)}")
+                print(f"WARNING {_tag}DeepSeek échec ({time.monotonic()-_t0:.1f}s) → Ollama : {_describe_error(e)}")
 
-        if _xelia_key and _xelia_url:
+        if _xelia_key and _xelia_url and not _xelia_tried:       # (déjà essayé en premier : pas de seconde tentative inutile)
             _t0 = time.monotonic()
             try:
                 result = _call_xelia(system_prompt, user_message, temperature, max_tokens, fast=fast)
@@ -725,48 +725,71 @@ def analyze_media(media_type: str, raw: bytes, filename: str, content_type: str,
     ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
     mime = content_type or ''
 
+    def _first_ok(attempts):
+        """Essaie chaque fournisseur dans l'ordre (Xelia d'abord, les autres en relais) : premier résultat non vide."""
+        for name, fn in attempts:
+            try:
+                out = fn()
+                if out and str(out).strip():
+                    return out
+            except Exception as e:
+                print(f"WARNING analyse média : {name} échec → relais : {e}")
+        return None
+
     try:
+        _xelia_ok = bool(_xelia_key and _xelia_url) and os.getenv('AI_PRIMARY', '').lower() != 'chain'
         if media_type == 'image':
             if mime not in _IMAGE_MIME_OK:
                 mime = _MEDIA_MIME_GUESS.get(ext, 'image/jpeg')
+            att = []
+            if _xelia_ok:
+                att.append(('Xelia', lambda: _call_xelia_vision(raw, instructions)))
             if _anthropic_client:
-                return _call_anthropic_image_analysis(raw, mime, instructions)
+                att.append(('Anthropic', lambda: _call_anthropic_image_analysis(raw, mime, instructions)))
             if _gemini_clients:
-                return _call_gemini_media_analysis(raw, mime, instructions)
-            if _xelia_key and _xelia_url:
-                return _call_xelia_vision(raw, instructions)
+                att.append(('Gemini', lambda: _call_gemini_media_analysis(raw, mime, instructions)))
+            if _xelia_key and _xelia_url and not _xelia_ok:
+                att.append(('Xelia', lambda: _call_xelia_vision(raw, instructions)))
             if _ollama_key and _ollama_url:
-                return _call_ollama_vision(raw, instructions)
+                att.append(('Ollama', lambda: _call_ollama_vision(raw, instructions)))
+            out = _first_ok(att)
+            if out:
+                return out
 
         elif media_type == 'video':
-            if _gemini_clients:
-                if not mime or mime == 'application/octet-stream':
-                    mime = _MEDIA_MIME_GUESS.get(ext, 'video/mp4')
-                return _call_gemini_media_analysis(raw, mime, instructions)
-            # Pas de Gemini (seul fournisseur vidéo natif) → repli frame + vision
+            note = "\n\n(Analyse basée sur une image extraite de la vidéo, pas sur le mouvement ni le son.)"
             frame = _extract_video_frame(raw)
-            if not frame:
+            att = []
+            if frame and _xelia_ok:
+                att.append(('Xelia', lambda: _call_xelia_vision(frame, instructions) + note))
+            if _gemini_clients:                       # seul fournisseur vidéo natif : relais (le mouvement et le son sont alors analysés)
+                vmime = mime if mime and mime != 'application/octet-stream' else _MEDIA_MIME_GUESS.get(ext, 'video/mp4')
+                att.append(('Gemini', lambda: _call_gemini_media_analysis(raw, vmime, instructions)))
+            if frame and _anthropic_client:
+                att.append(('Anthropic', lambda: _call_anthropic_image_analysis(frame, 'image/jpeg', instructions) + note))
+            if frame and _xelia_key and _xelia_url and not _xelia_ok:
+                att.append(('Xelia', lambda: _call_xelia_vision(frame, instructions) + note))
+            if frame and _ollama_key and _ollama_url:
+                att.append(('Ollama', lambda: _call_ollama_vision(frame, instructions) + note))
+            out = _first_ok(att)
+            if out:
+                return out
+            if not frame and not _gemini_clients:
                 return "Analyse automatique indisponible (extraction d'image depuis la vidéo impossible) — le média sera tout de même inséré dans le sujet."
-            if _anthropic_client:
-                return _call_anthropic_image_analysis(frame, 'image/jpeg', instructions) + \
-                    "\n\n(Analyse basée sur une image extraite de la vidéo, pas sur le mouvement ni le son.)"
-            if _xelia_key and _xelia_url:
-                return _call_xelia_vision(frame, instructions) + \
-                    "\n\n(Analyse basée sur une image extraite de la vidéo, pas sur le mouvement ni le son.)"
-            if _ollama_key and _ollama_url:
-                return _call_ollama_vision(frame, instructions) + \
-                    "\n\n(Analyse basée sur une image extraite de la vidéo, pas sur le mouvement ni le son.)"
 
         else:  # audio
-            if _gemini_clients:
-                if not mime or mime == 'application/octet-stream':
-                    mime = _MEDIA_MIME_GUESS.get(ext, 'audio/mpeg')
-                return _call_gemini_media_analysis(raw, mime, instructions)
-            # Pas de Gemini → transcription locale (faster-whisper) + analyse texte
+            atype = mime if mime and mime != 'application/octet-stream' else _MEDIA_MIME_GUESS.get(ext, 'audio/mpeg')
             transcript = _transcribe_audio(raw, ext)
-            if not transcript:
+            att = []
+            if transcript:                            # transcription locale (faster-whisper) puis analyse texte : passe par call_ai, donc Xelia d'abord
+                att.append(('transcription + IA', lambda: _analyze_transcript(transcript, instructions)))
+            if _gemini_clients:                       # relais : analyse audio native
+                att.append(('Gemini', lambda: _call_gemini_media_analysis(raw, atype, instructions)))
+            out = _first_ok(att)
+            if out:
+                return out
+            if not transcript and not _gemini_clients:
                 return "Analyse automatique indisponible (aucune parole détectée dans l'audio) — le média sera tout de même inséré dans le sujet."
-            return _analyze_transcript(transcript, instructions)
 
         return "Analyse automatique indisponible (aucun service IA compatible configuré) — le média sera tout de même inséré dans le sujet."
     except Exception as e:

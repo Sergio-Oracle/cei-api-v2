@@ -105,6 +105,30 @@ check("classement : catégories lettrées (A = …) et éléments numérotés po
 r = _for_reader('ASSOCIATION', "Question 6 — T (1 pts) [ASSOCIATION]\n- Notion X\n- Notion Y\nA. def")
 check("association : notions numérotées pour le lecteur", '1. Notion X' in r and '2. Notion Y' in r and 'A. def' in r, r)
 
+print('\n== Réponse numérique : le SERVEUR calcule la valeur du barème ==')
+from routes.exams import _numeric_key_from_expression as nk
+o = nk("  • Calcul : 3*(512*512+512)+512*512+512  (expression)\n  • Tolérance : 0,5 %")
+check("expression → valeur calculée par le serveur (1 050 624), tolérance gardée", 'Valeur : 1050624 (± 0,5 %)' in o and 'Calcul' not in o, o)
+o = nk("  • Calcul : 2*0.5\n  • Valeur : 99\n  • Tolérance : 0,1")
+check("une valeur fausse écrite par l'IA est REMPLACÉE par le calcul du serveur", 'Valeur : 1 (± 0,1)' in o and '99' not in o, o)
+o = nk("  • Calcul : 8*(512*512+512)+512*512\n  • Valeur : 4457472 (± 0,5 %)")
+check("exemple du gabarit : valeur fausse corrigée (8*(512²+512)+512² = 2 363 392), tolérance de la ligne Valeur gardée", 'Valeur : 2363392 (± 0,5 %)' in o and '4457472' not in o, o)
+o = nk("  • Calcul : racine carrée de 144 plus 3\n  • Valeur : 15 (± 1)")
+check("expression non évaluable : la valeur écrite par l'IA est GARDÉE (la question n'est pas écartée)", 'Valeur : 15 (± 1)' in o, o)
+from services.generation_check import defects as gdef
+leak = "  • Calcul : 12*(3+4)  (l'EXPRESSION arithmétique du calcul : chiffres, + - * / ** et parenthèses uniquement)\n  • Valeur : 84 (± 0,5 %)  (le résultat ; le serveur recalcule l'expression et corrige ta valeur si elle diffère ; tolérance en % ou absolue)"
+qn = "Question 3 — Paramètres ............. (1 pts) [Difficile] [NUMERIQUE]\nCalculez le nombre de paramètres d'un modèle BERT-base avec d = 768.\n"
+check("gabarit numérique recopié tel quel dans le barème = question défectueuse (refaite)", any('recopié' in d or 'rempli' in d for d in gdef('numerique', qn, leak)), gdef('numerique', qn, leak))
+check("… même sans les notes explicatives, l'expression de l'exemple (12*(3+4)) trahit la copie", any('recopié' in d or 'rempli' in d for d in gdef('numerique', qn, "  • Calcul : 12*(3+4)\n  • Valeur : 84 (± 0,5 %)")), gdef('numerique', qn, "  • Calcul : 12*(3+4)\n  • Valeur : 84 (± 0,5 %)"))
+check("un vrai barème numérique n'est pas signalé", gdef('numerique', qn, "  • Valeur : 85054464 (± 0,5 %)") == [], gdef('numerique', qn, "  • Valeur : 85054464 (± 0,5 %)"))
+check("sans « Calcul » : barème laissé tel quel", nk("  • Valeur : 12,5 (± 0,1)") == "  • Valeur : 12,5 (± 0,1)")
+check("expression illisible ou dangereuse : barème laissé tel quel", nk("  • Calcul : __import__('os')") == "  • Calcul : __import__('os')" and nk("  • Calcul : 9**99") == "  • Calcul : 9**99")
+o = nk("• Calcul : 8 × (64 × 512) + 512 (le serveur calcule)\n• Tolérance : 1 %")
+check("× et commentaire entre parenthèses : valeur 262 656 correcte", 'Valeur : 262656 (± 1 %)' in o, o)
+from services.question_types import extract_keys_from_block
+k = extract_keys_from_block(nk("  • Calcul : 100/8\n  • Tolérance : 2 %")).get('number')
+check("le correcteur automatique lit la valeur écrite (12,5 ± 2 %)", k and abs(k['value'] - 12.5) < 1e-9 and k['percent'] and k['tol'] == 2, k)
+
 print('\n== « Générer d\'autres questions » : points jamais nuls, jamais mal arrondis ==')
 from routes.exams import _even_points_map, _patch_question_points
 for total, n in ((20, 25), (20, 20), (20, 7), (10, 3), (22, 9), (20, 90), (12.5, 5), (1, 40)):

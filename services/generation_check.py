@@ -21,7 +21,9 @@ _PLACEHOLDER_RE = re.compile(
 # trous notés avec la clé de l'exemple ; un étudiant qui répondait juste aurait été noté faux).
 _TEMPLATE_NOTE_RE = re.compile(
     r"\(\s*(?:numéro d[ue] (?:l['’]élément|trou)\s*,\s*tiret|lettres des éléments du premier au dernier|"
-    r"valeur attendue et tolérance|COURT\s*:\s*réponses acceptées|formule avec les variables de l['’]énoncé)[^)]*\)"
+    r"valeur attendue et tolérance|COURT\s*:\s*réponses acceptées|formule avec les variables de l['’]énoncé|"
+    r"l['’]EXPRESSION arithmétique du calcul|le résultat\s*;\s*le serveur recalcule)[^)]*\)"
+    r"|Calcul\s*:\s*12\*\(3\+4\)(?!\d)|le serveur recalcule l['’]expression"
     r"|réponse principale\s*\|\s*variante acceptable|Vrai\s*\(ou Faux\)|\[critère attendu\]|\[critère[^\]]*\]", re.I)
 _KEY_X_RE = re.compile(r'(?:Bonnes?\s+réponses?)\s*:\s*X\)', re.I)
 _CRITERE_Z_RE = re.compile(r'Critère\s*:\s*Z\s*pts', re.I)

@@ -6673,7 +6673,7 @@ D. [Proposition en trop, plausible]""",
             """Question {n} — [Problème de calcul dont la réponse est UN nombre] ............. (X pts) [NUMERIQUE]
 [Données de l'énoncé si nécessaire]""",
             "chaque titre se termine par [NUMERIQUE] ; la réponse attendue est un seul nombre (préciser l'unité et l'arrondi dans l'énoncé) ; l'énoncé est COMPLET : toutes les données et hypothèses nécessaires y figurent (ex. précise si les biais sont comptés), le calcul est déterministe et sa réponse unique ; refais le calcul étape par étape avant d'écrire la valeur",
-            "  • Valeur : 12,5 (± 0,1)  (valeur attendue et tolérance absolue ; ou « (± 2 %) »)"),
+            "  • Calcul : 12*(3+4)  (l'EXPRESSION arithmétique du calcul : chiffres, + - * / ** et parenthèses uniquement)\n  • Valeur : 84 (± 0,5 %)  (le résultat ; le serveur recalcule l'expression et corrige ta valeur si elle diffère ; tolérance en % ou absolue)"),
         'cloze': ("Champs à compléter dans un texte (cloze)", 'CLOZE',
             """Question {n} — [Titre court] ............. (X pts) [CLOZE]
 [Texte avec des champs {{1}}, {{2}}, {{3}} — ex. : La capitale est {{1}}, il y a {{2}} régions et le régime est {{3}}.]
@@ -6891,12 +6891,17 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
 
             content_blocks = _split_question_blocks(content_part)[:n]
             rubric_blocks = [b.strip() for b in re.split(r'\n\s*\n', rubric_part) if b.strip()][:n]
+            if type_key == 'numerique':
+                rubric_blocks = [_numeric_key_from_expression(b) for b in rubric_blocks]
             # Complète un barème manquant/incomplet avec le gabarit générique
             # plutôt que de perdre l'alignement position-à-position avec le
             # contenu — mieux vaut un critère générique visible et modifiable
             # par l'enseignant qu'une question sans barème du tout.
+            # (Types à CLÉ — QCM, trous, ordre, numérique… — : jamais le gabarit comme « clé » : un barème manquant reste VIDE, la question est jugée défectueuse
+            # et refaite. Constat du 02/12/2026 : une question numérique sur BERT portait la clé de l'exemple du gabarit.)
+            _FILLER_OK = ('open', 'code', 'subopen', 'appariement')
             while len(rubric_blocks) < len(content_blocks):
-                rubric_blocks.append(_t_rubric_rule.strip())
+                rubric_blocks.append(_t_rubric_rule.strip() if type_key in _FILLER_OK else '')
 
             return list(zip(content_blocks, rubric_blocks))
 
@@ -7005,25 +7010,28 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
 
             _ask_2 = lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p, temperature=0.0, label='verify-keys')     # lectures déterministes
             _swaps = 0
-            _MAX_ROUNDS, _MAX_SWAPS = 4, 20
+            _MAX_ROUNDS, _MAX_SWAPS, _DEADLINE_S = 4, 20, 300
             import time as _time
             _loop_t0 = _time.time()                                # borne de durée : la génération complète doit rester sous les 10 min des délais du serveur
-            _clean = 0                                            # tours de relecture propres d'affilée : 2 exigés (une relecture isolée peut laisser passer une question ambiguë)
-            for _round in range(_MAX_ROUNDS + 2):
-                _tc, _tr = _tmp_texts(all_questions)
-                _disputes = {int(_n) - 1: (_mk, _k, _a) for _n, _mk, _k, _a in _disagree(_tc, _tr, ask=_ask_2)}
+            _passes = [0] * len(all_questions)                     # tours de relecture réussis par question : 2 exigés (une relecture isolée peut laisser passer une question ambiguë)
+            _bad_rounds = 0
+            for _round in range(_MAX_ROUNDS + 8):
+                _todo = [_i for _i in range(len(all_questions)) if _passes[_i] < 2]      # une question déjà validée deux fois n'est plus relue
+                if not _todo:
+                    _keys_checked = True
+                    break
+                _tc, _tr = _tmp_texts([all_questions[_i] for _i in _todo])
+                _disputes = {_todo[int(_n) - 1]: (_mk, _k, _a) for _n, _mk, _k, _a in _disagree(_tc, _tr, ask=_ask_2) if 0 < int(_n) <= len(_todo)}
+                for _i in _todo:
+                    _passes[_i] = 0 if _i in _disputes else _passes[_i] + 1
                 _bad = sorted(_disputes)
                 if not _bad:
-                    _clean += 1
-                    if _clean >= 2:
-                        _keys_checked = True
-                        break
                     continue
-                _clean = 0
-                if _round >= _MAX_ROUNDS or _swaps >= _MAX_SWAPS or _time.time() - _loop_t0 > 240:
+                _bad_rounds += 1
+                if _bad_rounds > _MAX_ROUNDS or _swaps >= _MAX_SWAPS or _time.time() - _loop_t0 > _DEADLINE_S:
                     for _i in reversed(_bad):                     # encore contestée après tous les essais : retirée, jamais livrée douteuse
                         if 0 <= _i < len(all_questions):
-                            _gone = all_questions.pop(_i)
+                            _gone = all_questions.pop(_i); _passes.pop(_i)
                             _not_generated.append((_gone['type_key'], 1))
                     print(f"WARNING generate-full-exam : {len(_bad)} question(s) à clé non confirmée retirée(s) après {_swaps} remplacement(s)")
                     _keys_checked = True
@@ -7051,6 +7059,7 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                             continue
                         all_questions[_i] = {'type_key': _q['type_key'], 'content_block': _one[0][0], 'rubric_block': _one[0][1],
                                              'points': _q['points'], 'defects': []}
+                        _passes[_i] = 0
                         _swaps += 1
                         break
             if _swaps:
@@ -7273,6 +7282,31 @@ QUESTIONS
         else:
             user_msg = "Une erreur est survenue lors de la génération. Veuillez réessayer."
         return jsonify({'error': user_msg}), 500
+
+
+def _numeric_key_from_expression(block: str) -> str:
+    """Barème d'une question NUMÉRIQUE : l'IA écrit l'EXPRESSION du calcul (« Calcul : 3*(512*512+512) »), le SERVEUR en calcule la valeur et écrit
+    « Valeur : … (± tolérance) ». Une valeur calculée « de tête » par l'IA était la première cause de clés fausses sur ce type (02/12/2026).
+    Sans expression lisible, le bloc est rendu tel quel (la relecture en jugera)."""
+    from services.answer_verify import _eval_number
+    m = re.search(r'(?im)^[ \t]*(?:[•*\-]\s*)?Calcul\s*:\s*(.+)$', block)
+    if not m:
+        return block
+    expr = re.match(r'[\d\s.,+\-*/()^×·÷]+', m.group(1).strip().strip('`'))
+    expr_txt = expr.group(0).rstrip() if expr else ''
+    while expr_txt.count('(') > expr_txt.count(')') and expr_txt.endswith('('):       # « 3*(2+1)  (expression arithmétique… » : parenthèse ouvrante du commentaire
+        expr_txt = expr_txt[:-1].rstrip()
+    value = _eval_number(expr_txt) if expr_txt else None
+    if value is None:
+        return block
+    tol = (re.search(r'(?im)^[ \t]*(?:[•*\-]\s*)?Valeur[^\n(]*\(\s*[±+]\s*/?\s*-?\s*([\d.,]+)\s*(%?)\s*\)', block)      # tolérance écrite sur la ligne « Valeur : N (± t) »
+           or re.search(r'(?im)^[ \t]*(?:[•*\-]\s*)?Tol[ée]rance\s*:\s*([\d.,]+)\s*(%?)', block))
+    tol_txt = f"{tol.group(1).strip().rstrip('.,')}{' %' if tol.group(2) else ''}" if tol else '0,5 %'
+    v = f"{value:.6g}" if abs(value) < 1e15 else f"{value:.6e}"
+    if float(value).is_integer() and abs(value) < 1e15:
+        v = str(int(value))
+    keep = [l for l in block.split('\n') if not re.match(r'(?i)^[ \t]*(?:[•*\-]\s*)?(?:Calcul|Valeur(?:\s+attendue)?|Tol[ée]rance)\s*:', l)]
+    return ('\n'.join(keep).rstrip() + f"\n  • Valeur : {v.replace('.', ',')} (± {tol_txt})").strip()
 
 
 def _even_points_map(nums, total):

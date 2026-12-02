@@ -6637,7 +6637,7 @@ C. [Définition correspondant à une notion]
 D. [Définition correspondant à une notion]
 E. [Définition en trop, ne correspond à aucune notion — plausible]
 F. [Définition en trop, ne correspond à aucune notion — plausible]""",
-            "chaque titre se termine par [ASSOCIATION] ; 4 à 8 éléments « - notion » PUIS des propositions lettrées A. B. C. … avec 1 à 3 propositions de plus que d'éléments (leurres plausibles) ; les propositions ne sont PAS dans le même ordre que les éléments",
+            "chaque titre se termine par [ASSOCIATION] ; 4 à 8 éléments « - notion » PUIS des propositions lettrées A. B. C. … avec 1 à 3 propositions de plus que d'éléments (leurres plausibles mais qui ne conviennent à AUCUNE notion) ; chaque notion correspond à UNE seule proposition ; les propositions ne sont PAS dans le même ordre que les éléments",
             "  • Réponse : 1-C, 2-A, 3-D, 4-B  (numéro de l'élément, tiret, lettre de la proposition — une entrée par élément)"),
         'tri': ("Classement en catégories", 'TRI',
             """Question {n} — [Consigne de classement, ex. Droit privé ou droit public ?] ............. (X pts) [TRI]
@@ -6646,7 +6646,7 @@ Catégories : [Catégorie 1] | [Catégorie 2]
 - [Situation / énoncé à classer 2]
 - [Situation / énoncé à classer 3]
 - [Situation / énoncé à classer 4]""",
-            "chaque titre se termine par [TRI] ; une ligne « Catégories : X | Y » (2 à 4 catégories séparées par | ) PUIS 3 à 8 éléments « - situation » sans ambiguïté",
+            "chaque titre se termine par [TRI] ; une ligne « Catégories : X | Y » (2 à 4 catégories séparées par | ) PUIS 3 à 8 éléments « - situation » ; chaque élément relève SANS AUCUNE DISCUSSION d'UNE seule catégorie (jamais d'élément pouvant relever de deux catégories, jamais d'affirmation vague ou à moitié vraie) ; vérifie ta clé élément par élément avant de répondre",
             "  • Réponse : 1-A, 2-B, 3-A, 4-B  (numéro de l'élément, tiret, lettre de la catégorie : A = première catégorie, B = deuxième…)"),
         'ordre': ("Remise en ordre", 'ORDRE',
             """Question {n} — [Consigne : classez dans l'ordre ...] ............. (X pts) [ORDRE]
@@ -6654,7 +6654,7 @@ A. [Étape / élément 1 — donné en désordre]
 B. [Étape / élément 2]
 C. [Étape / élément 3]
 D. [Étape / élément 4]""",
-            "chaque titre se termine par [ORDRE] ; 3 à 6 éléments lettrés A. B. C. … donnés dans un ORDRE MÉLANGÉ (jamais déjà dans le bon ordre)",
+            "chaque titre se termine par [ORDRE] ; 3 à 6 éléments lettrés A. B. C. … donnés dans un ORDRE MÉLANGÉ (jamais déjà dans le bon ordre) ; l'ordre est IMPOSÉ par une dépendance logique ou chronologique stricte (chaque étape suppose la précédente) : jamais des étapes interchangeables ni deux ordres défendables ; vérifie qu'une seule séquence est possible",
             "  • Ordre : C, A, D, B  (lettres des éléments du premier au dernier)"),
         'trous': ("Texte à trous (menus déroulants)", 'TROUS',
             """Question {n} — Complétez le texte ............. (X pts) [TROUS]
@@ -6667,12 +6667,12 @@ D. [Proposition en trop, plausible]""",
             "  • Réponse : 1-A, 2-C  (numéro du trou, tiret, lettre de la proposition)"),
         'court': ("Réponse courte", 'COURT',
             """Question {n} — [Question appelant UNE réponse très brève : un mot, un nom, une date] ............. (X pts) [COURT]""",
-            "chaque titre se termine par [COURT] ; la réponse attendue tient en 1 à 4 mots et ne souffre aucune ambiguïté ; aucune autre ligne sous le titre",
+            "chaque titre se termine par [COURT] ; la réponse attendue tient en 1 à 4 mots et ne souffre aucune ambiguïté : UNE seule réponse possible, énoncé qui exclut les synonymes concurrents ; dans le barème, liste TOUTES les variantes acceptables (singulier/pluriel, abréviation, orthographes) ; aucune autre ligne sous le titre",
             "  • Réponses acceptées : réponse principale | variante acceptable | autre variante"),
         'numerique': ("Réponse numérique", 'NUMERIQUE',
             """Question {n} — [Problème de calcul dont la réponse est UN nombre] ............. (X pts) [NUMERIQUE]
 [Données de l'énoncé si nécessaire]""",
-            "chaque titre se termine par [NUMERIQUE] ; la réponse attendue est un seul nombre (préciser l'unité et l'arrondi dans l'énoncé)",
+            "chaque titre se termine par [NUMERIQUE] ; la réponse attendue est un seul nombre (préciser l'unité et l'arrondi dans l'énoncé) ; l'énoncé est COMPLET : toutes les données et hypothèses nécessaires y figurent (ex. précise si les biais sont comptés), le calcul est déterministe et sa réponse unique ; refais le calcul étape par étape avant d'écrire la valeur",
             "  • Valeur : 12,5 (± 0,1)  (valeur attendue et tolérance absolue ; ou « (± 2 %) »)"),
         'cloze': ("Champs à compléter dans un texte (cloze)", 'CLOZE',
             """Question {n} — [Titre court] ............. (X pts) [CLOZE]
@@ -7003,7 +7003,7 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                     _rs.append(f"Question {_i} — Titre (1 pts)\n" + _Q_PREFIX_STRIP_RE.sub('', _q['rubric_block'], count=1).strip())
                 return '\n\n'.join(_cs), '\n\n'.join(_rs)
 
-            _ask_2 = lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p, temperature=0.0)     # lectures déterministes
+            _ask_2 = lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p, temperature=0.0, label='verify-keys')     # lectures déterministes
             _swaps = 0
             _MAX_ROUNDS, _MAX_SWAPS = 4, 20
             import time as _time
@@ -7011,7 +7011,8 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
             _clean = 0                                            # tours de relecture propres d'affilée : 2 exigés (une relecture isolée peut laisser passer une question ambiguë)
             for _round in range(_MAX_ROUNDS + 2):
                 _tc, _tr = _tmp_texts(all_questions)
-                _bad = sorted({int(_n) - 1 for _n, *_x in _disagree(_tc, _tr, ask=_ask_2)})
+                _disputes = {int(_n) - 1: (_mk, _k, _a) for _n, _mk, _k, _a in _disagree(_tc, _tr, ask=_ask_2)}
+                _bad = sorted(_disputes)
                 if not _bad:
                     _clean += 1
                     if _clean >= 2:
@@ -7031,9 +7032,16 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                     if _swaps >= _MAX_SWAPS or not (0 <= _i < len(all_questions)):
                         continue
                     _q = all_questions[_i]
+                    from services.answer_verify import _show as _show_ans
+                    _mk_d, _k_d, _a_d = _disputes.get(_i, ('', None, None))
+                    # Retour d'information au générateur : la version rejetée, la clé qu'il avait écrite et ce que les relecteurs ont trouvé
+                    _hint = ("- ATTENTION : la version précédente de cette question a été REJETÉE : la clé « " + (_show_ans(_mk_d, _k_d) if _k_d is not None else '?') +
+                             " » n'a pas été retrouvée par des relecteurs indépendants (ils répondent « " + (_show_ans(_mk_d, _a_d) if _a_d is not None else '?') +
+                             " »). Écris une NOUVELLE question, différente, dont UNE SEULE réponse est indiscutable : énoncé précis et complet, sans piège ni formulation équivoque, "
+                             "éléments clairement distincts ; vérifie ta clé élément par élément avant de répondre.") if _k_d is not None else ''
                     for _try in range(3):
                         try:
-                            _one = _generate_type_batch(_q['type_key'], [_q['points']], '')
+                            _one = _generate_type_batch(_q['type_key'], [_q['points']], _hint)
                         except Exception as _e:
                             print(f"WARNING generate-full-exam : remplacement d'une question contestée impossible : {_e}")
                             continue
@@ -7230,7 +7238,7 @@ QUESTIONS
         if not _keys_checked:      # la boucle de relecture n'a pas pu s'exécuter : repli sur l'ancien avertissement « à relire »
             try:
                 from services.answer_verify import verify_keys as _verify_keys
-                type_warnings += _verify_keys(content, rubric, ask=lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p))
+                type_warnings += _verify_keys(content, rubric, ask=lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p, label='verify-keys'))
             except Exception as _e:
                 print(f"WARNING generate-full-exam : vérification de fond non faite : {_e}")
         for _k_ng, _n_ng in _not_generated:
@@ -7422,7 +7430,7 @@ Puis, sur une nouvelle ligne EXACTEMENT "BARÈME:", pour CHAQUE nouvelle questio
         _blk_split = re.compile(r'(?m)^(?=[ \t]*Question\s+\d{1,3}\s*[—\-–:.])')
 
         def _more_batch(_prompt):
-            raw = (call_ai_simple(_prompt) or '').strip()
+            raw = (call_ai_simple(_prompt, label='generate-more') or '').strip()
             sp = re.search(r'\n\s*BARÈME\s*:?\s*\n', raw, re.I)
             c_part, r_part = (raw[:sp.start()].strip(), raw[sp.end():].strip()) if sp else (raw, '')
             cb = [b.strip() for b in _blk_split.split(c_part) if b.strip() and re.match(r'\s*Question\s+\d', b)]
@@ -7532,7 +7540,7 @@ Puis, sur une nouvelle ligne EXACTEMENT "BARÈME:", pour CHAQUE nouvelle questio
             _more_warnings.append(f"{_dropped} question(s) n'ont pas pu être générées correctement et n'ont pas été ajoutées.")
         try:
             from services.answer_verify import verify_keys as _verify_keys
-            _more_warnings += _verify_keys(full_content, full_rubric, ask=call_ai_simple, only_nums=new_nums)
+            _more_warnings += _verify_keys(full_content, full_rubric, ask=lambda _p: call_ai_simple(_p, label='verify-more'), only_nums=new_nums)
         except Exception as _e:
             print(f"WARNING generate-more-questions : vérification de fond non faite : {_e}")
         return jsonify({

@@ -442,6 +442,9 @@ def _describe_error(e: Exception) -> str:
     return str(e)
 
 
+_XELIA_FIRST_LABELS = ('subject-', 'generate-', 'verify-')     # étiquettes d'appels qui passent par Xelia AVANT la chaîne habituelle (Groq, Cerebras…)
+
+
 def call_ai(system_prompt: str, user_message: str,
             temperature: float = 0.2, max_tokens: int = 8192, fast: bool = False,
             label: str = '') -> str:
@@ -471,7 +474,7 @@ def call_ai(system_prompt: str, user_message: str,
     try:
         # Service de correction : Xelia d'abord (capacité propre à l'UNCHK, sans limite de débit ni coupure), puis la
         # chaîne habituelle de fournisseurs si Xelia échoue. Réglé par AI_PRIMARY=xelia dans ce seul processus.
-        if (os.getenv('AI_PRIMARY', '').lower() == 'xelia' or label.startswith('subject-')) and _xelia_key and _xelia_url:   # assistant de création de sujets : Xelia d'abord, sans limite
+        if (os.getenv('AI_PRIMARY', '').lower() == 'xelia' or label.startswith(_XELIA_FIRST_LABELS)) and _xelia_key and _xelia_url:   # création de sujets (assistant, génération complète, ajout de questions) et relecture de leurs clés : Xelia d'abord, sans limite (02/12/2026)
             _t0 = time.monotonic()
             try:
                 result = _call_xelia(system_prompt, user_message, temperature, max_tokens, fast=fast)
@@ -568,9 +571,9 @@ def call_ai(system_prompt: str, user_message: str,
     raise Exception("Le service d'intelligence artificielle est temporairement indisponible.")
 
 
-def call_ai_simple(prompt: str, fast: bool = False) -> str:
+def call_ai_simple(prompt: str, fast: bool = False, label: str = '') -> str:
     """Appel IA sans system prompt (tâches simples)."""
-    return call_ai("", prompt, temperature=0.2, max_tokens=4000, fast=fast)
+    return call_ai("", prompt, temperature=0.2, max_tokens=4000, fast=fast, label=label)
 
 
 # ── Analyse multimodale (image/audio/vidéo) ─────────────────────────────────

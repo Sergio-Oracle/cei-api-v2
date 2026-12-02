@@ -229,7 +229,7 @@ try:
     print('\n== « Générer d\'autres questions » : vraies clés, question défectueuse refaite ou écartée ==')
     base_c = "QUESTIONS\n\n" + ''.join(f"Question {i} — Titre {i} ............. (1 pts) [QCM]\nÉnoncé {i} ?\nA) a\nB) b\nC) c\nD) d\n\n" for i in (1, 2))
     base_r = "BARÈME DE NOTATION\n\n" + ''.join(f"Question {i} — Titre {i} (1 pts)\n  • Bonne réponse : B) — b\n\n" for i in (1, 2)) + "──────────\nTOTAL : 2 / 2 points"
-    def more_ai(prompt):
+    def more_ai(prompt, **kw):
         if 'enseignant universitaire rigoureux' in prompt:      # vérification de fond : en désaccord sur la question 3
             return "3: A\n4: C"
         if 'EXACTEMENT 1 NOUVELLE' in prompt:                    # reprise : toujours sans propositions

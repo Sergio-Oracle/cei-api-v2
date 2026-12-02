@@ -62,7 +62,7 @@ CONTENT = ("Question 1 — Pipeline ............. (1 pts) [Difficile] [ORDRE]\nA
 RUBRIC = ("Question 1 — Pipeline (1 pts)\n  • Ordre : B, C, A, D\n\nQuestion 2 — Mécanisme (1 pts)\n  • Réponse : 1-A, 2-B, 3-A, 4-B\n\n"
           "Question 3 — Paramètres (1.5 pts)\n  • Valeur : 110 (± 1)\n\nQuestion 4 — Token (1.5 pts)\n  • Réponses acceptées : [SEP] | SEP | <sep>\n")
 dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, A, C, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 110\n4: SEP")
-check("l'ordre « B, C, A, D » (exécuter AVANT de conteneuriser) est contesté par la seconde lecture", [x[0] for x in dg] == ['1'], dg)
+check("l'ordre « B, C, A, D » (exécuter AVANT de conteneuriser) est contesté par les deux lectures", [x[0] for x in dg] == ['1'], dg)
 check("… tout le reste concorde (classement, 110, SEP)", len(dg) == 1)
 dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, C, A, D\n2: 1-A, 2-B, 3-B, 4-B\n3: 250\n4: CLS")
 check("classement différent, valeur différente, mot différent : les trois sont contestés", [x[0] for x in dg] == ['2', '3', '4'], dg)
@@ -72,6 +72,38 @@ dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: B, C, A, D\n2: 1-A, 2-B, 3
 check("réponse courte plus longue qui contient une réponse acceptée (« le token SEP ») : même réponse, pas de contestation", dg == [], dg)
 dg = disagreements(CONTENT, RUBRIC, ask=lambda p: "1: ?\n2: ?\n3: ?\n4: ?")
 check("« je ne sais pas » : jamais une contestation", dg == [], dg)
+
+print('\n== Relecture fiable : une lecture isolée ne suffit pas à contester une clé ==')
+from services.answer_verify import _eval_number, _for_reader
+calls = []
+def reader(first, second):
+    def ask(p):
+        calls.append('careful' if 'RÉPONSES FINALES' in p else 'simple')
+        return second if 'RÉPONSES FINALES' in p else first
+    return ask
+GOOD = "1: B, C, A, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 110\n4: SEP"
+CONTENT_N = CONTENT.split("Question 1 —")[0] + "Question 1 — Mot ............. (1 pts) [Facile] [COURT]\nToken entre deux séquences ?\n\n" + "Question 3 —" + CONTENT.split("Question 3 —")[1].split("Question 4 —")[0] + "Question 4 —" + CONTENT.split("Question 4 —")[1]
+RUBRIC_N = "Question 1 — Mot (1 pts)\n  • Réponses acceptées : [SEP] | SEP\n\nQuestion 3 — Paramètres (1.5 pts)\n  • Valeur : 110 (± 1)\n\nQuestion 4 — Token (1.5 pts)\n  • Réponses acceptées : [SEP] | SEP | <sep>\n"
+calls.clear(); dg = disagreements(CONTENT_N, RUBRIC_N, ask=reader("1: CLS\n3: 110\n4: SEP", "raisonnement…\nRÉPONSES FINALES\n1: SEP\n3: 110\n4: SEP"))
+check("réponse courte : la 1re lecture conteste mais la lecture soignée CONFIRME la clé : aucune contestation", dg == [] and calls == ['simple', 'careful'], (dg, calls))
+calls.clear(); dg = disagreements(CONTENT_N, RUBRIC_N, ask=reader("1: CLS\n3: 110\n4: SEP", "…\nRÉPONSES FINALES\n1: CLS\n3: 110\n4: SEP"))
+check("réponse courte : les DEUX lectures contestent : contestation retenue (question à refaire)", [x[0] for x in dg] == ['1'] and calls == ['simple', 'careful'], (dg, calls))
+calls.clear(); dg = disagreements(CONTENT_N, RUBRIC_N, ask=reader("1: SEP\n3: 110\n4: SEP", "inutile"))
+check("tout concorde dès la 1re lecture (aucun ordre ni classement) : une seule lecture, pas d'appel inutile", dg == [] and calls == ['simple'], (dg, calls))
+calls.clear(); dg = disagreements(CONTENT, RUBRIC, ask=reader(GOOD, "…\nRÉPONSES FINALES\n1: B, A, C, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 110\n4: SEP"))
+check("remise en ordre : la 1re lecture retrouve la clé mais PAS la lecture soignée → contestée (accord des deux exigé)", [x[0] for x in dg] == ['1'] and calls == ['simple', 'careful'], (dg, calls))
+calls.clear(); dg = disagreements(CONTENT, RUBRIC, ask=reader("1: B, A, C, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 110\n4: SEP", "…\nRÉPONSES FINALES\n" + GOOD))
+check("remise en ordre : la 1re lecture diverge, la soignée retrouve la clé → contestée aussi (accord des deux exigé)", [x[0] for x in dg] == ['1'], dg)
+calls.clear(); dg = disagreements(CONTENT, RUBRIC, ask=reader(GOOD, "…\nRÉPONSES FINALES\n" + GOOD))
+check("remise en ordre et classement retrouvés par les DEUX lectures : confirmés", dg == [] and calls == ['simple', 'careful'], (dg, calls))
+check("calcul donné sous forme d'expression, évalué par le serveur (3*(512*512+512)+512*512+512 = 1 050 624)", _eval_number('3*(512*512+512)+512*512+512') == 1050624.0)
+check("expression dangereuse refusée (appel de fonction, puissance démesurée)", _eval_number('__import__("os").system("x")') is None and _eval_number('9**99') is None)
+dg = disagreements(CONTENT, RUBRIC.replace('110 (± 1)', '1050624 (± 0)'), ask=reader("1: B, C, A, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 2097152\n4: SEP", "RÉPONSES FINALES\n1: B, C, A, D\n2: 1-A, 2-B, 3-A, 4-B\n3: 3*(512*512+512)+512*512+512\n4: SEP"))
+check("le calcul de tête faux de la 1re lecture est corrigé par l'expression de la lecture soignée", dg == [], dg)
+r = _for_reader('TRI', "Question 2 — T (1 pts) [TRI]\nCatégories : Attention | Position\n- un\n- deux")
+check("classement : catégories lettrées (A = …) et éléments numérotés pour le lecteur", 'A = Attention ; B = Position' in r and '1. un' in r and '2. deux' in r, r)
+r = _for_reader('ASSOCIATION', "Question 6 — T (1 pts) [ASSOCIATION]\n- Notion X\n- Notion Y\nA. def")
+check("association : notions numérotées pour le lecteur", '1. Notion X' in r and '2. Notion Y' in r and 'A. def' in r, r)
 
 print('\n== « Générer d\'autres questions » : points jamais nuls, jamais mal arrondis ==')
 from routes.exams import _even_points_map, _patch_question_points
@@ -169,6 +201,18 @@ try:
     code, j = post(['Remise en ordre'], 3, 3, {})
     check("remise en ordre à clé contestée : la question est refaite (le sujet reste complet, 3 questions, total 3)", code == 200 and len(re.findall(r'(?m)^Question \d+ —', j.get('content', ''))) == 3 and 'TOTAL : 3 / 3 points' in j.get('rubric', ''), (code, str(j)[:200]))
     check("… et aucun avertissement « à relire » ne reste", not any('à relire' in w for w in (j.get('type_warnings') or [])), j.get('type_warnings'))
+    # une question dont la clé reste fausse après tous les essais : retirée, jamais livrée « à relire »
+    def fake_stubborn(sp, um, **kw):
+        if 'Réponds à chaque question' in um:
+            return '\n'.join(f"{m.group(1)}: B, A, C, D" for m in re.finditer(r'(?ms)^Question (\d+) —(.*?)(?=^Question \d+ —|\Z)', um) if '[ORDRE]' in m.group(2).split('\n', 1)[0])
+        return fake(sp, um, **kw)
+    R.call_claude = fake_stubborn
+    code, j = post(['Remise en ordre', 'Réponse courte'], 6, 6, {})
+    cont = j.get('content', '')
+    check("clé d'ordre contestée par les deux lectures à chaque essai : les questions d'ordre sont retirées, les autres restent", code == 200 and '[ORDRE]' not in cont and '[COURT]' in cont, (code, str(j)[:200]))
+    check("… le total reste 6 points et AUCUN « à relire » n'est livré", 'TOTAL : 6 / 6 points' in j.get('rubric', '') and not any('à relire' in w for w in (j.get('type_warnings') or [])), (j.get('rubric', '')[-60:], j.get('type_warnings')))
+    check("… l'enseignant est prévenu que des questions ont été retirées", any('retirées' in w for w in (j.get('type_warnings') or [])), j.get('type_warnings'))
+    R.call_claude = fake                    # (les scénarios précédents ont installé des lecteurs qui contestent)
     print("\n== Tous les types combinés : total, parties et barème restent justes ==")
     ALL = [v for k, v in LABELS.items() if k != 'qcm']
     for nom, types, total, qn in (("14 types, 20 pts, 28 questions", ALL, 20, 28), ("14 types, 100 pts, 28 questions", ALL, 100, 28),

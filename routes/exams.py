@@ -6986,9 +6986,10 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
         if not all_questions:
             return jsonify({'error': "L'IA n'a réussi à générer aucune question — réessayez, ou réduisez le nombre de questions demandé."}), 500
 
-        # ── Clé CONTESTÉE par une seconde lecture indépendante (question ambiguë ou clé fausse) → la question est REFAITE, au lieu
-        # d'être livrée « à relire » : 3 générations sur 4 de la mesure du 13/11/2026 portaient 1 à 3 avertissements de ce genre.
-        # Bornes : 2 tours de vérification, 6 remplacements au plus ; ce qui reste contesté est signalé comme avant (jamais bloquant).
+        # ── Clé CONTESTÉE (question ambiguë ou clé fausse) : une seconde lecture indépendante ET plus soigneuse doit la confirmer (services/answer_verify.py).
+        # Jusqu'à 4 tours : la question contestée est REFAITE, la nouvelle est relue au tour suivant. Une question encore contestée après le dernier tour est
+        # RETIRÉE (jamais livrée « à relire » : 02/12/2026) et signalée comme non générée ; ses points sont redistribués plus bas.
+        _keys_checked = False
         try:
             from services.answer_verify import disagreements as _disagree
 
@@ -7002,15 +7003,32 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                     _rs.append(f"Question {_i} — Titre (1 pts)\n" + _Q_PREFIX_STRIP_RE.sub('', _q['rubric_block'], count=1).strip())
                 return '\n\n'.join(_cs), '\n\n'.join(_rs)
 
-            _ask_2 = lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p)
+            _ask_2 = lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p, temperature=0.0)     # lectures déterministes
             _swaps = 0
-            for _round in range(2):
+            _MAX_ROUNDS, _MAX_SWAPS = 4, 20
+            import time as _time
+            _loop_t0 = _time.time()                                # borne de durée : la génération complète doit rester sous les 10 min des délais du serveur
+            _clean = 0                                            # tours de relecture propres d'affilée : 2 exigés (une relecture isolée peut laisser passer une question ambiguë)
+            for _round in range(_MAX_ROUNDS + 2):
                 _tc, _tr = _tmp_texts(all_questions)
-                _bad = [int(_n) - 1 for _n, *_x in _disagree(_tc, _tr, ask=_ask_2)]
-                if not _bad or _swaps >= 6:
+                _bad = sorted({int(_n) - 1 for _n, *_x in _disagree(_tc, _tr, ask=_ask_2)})
+                if not _bad:
+                    _clean += 1
+                    if _clean >= 2:
+                        _keys_checked = True
+                        break
+                    continue
+                _clean = 0
+                if _round >= _MAX_ROUNDS or _swaps >= _MAX_SWAPS or _time.time() - _loop_t0 > 300:
+                    for _i in reversed(_bad):                     # encore contestée après tous les essais : retirée, jamais livrée douteuse
+                        if 0 <= _i < len(all_questions):
+                            _gone = all_questions.pop(_i)
+                            _not_generated.append((_gone['type_key'], 1))
+                    print(f"WARNING generate-full-exam : {len(_bad)} question(s) à clé non confirmée retirée(s) après {_swaps} remplacement(s)")
+                    _keys_checked = True
                     break
                 for _i in _bad:
-                    if _swaps >= 6 or not (0 <= _i < len(all_questions)):
+                    if _swaps >= _MAX_SWAPS or not (0 <= _i < len(all_questions)):
                         continue
                     _q = all_questions[_i]
                     for _try in range(3):
@@ -7031,6 +7049,8 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                 print(f"INFO generate-full-exam : {_swaps} question(s) à clé contestée remplacée(s)")
         except Exception as _e:
             print(f"WARNING generate-full-exam : remplacement des questions contestées non fait : {_e}")
+        if not all_questions:
+            return jsonify({'error': "L'IA n'a réussi à générer aucune question fiable — réessayez, ou réduisez le nombre de questions demandé."}), 500
 
         # ── Le total des points est TOUJOURS la note demandée. S'il manque des questions, leurs points sont redistribués sur les
         # questions réellement produites (proportionnellement, 2 décimales, la dernière absorbe l'arrondi) : jamais un sujet
@@ -7207,11 +7227,12 @@ QUESTIONS
 
         # Vérification de FOND : seconde lecture indépendante des réponses du barème (jamais bloquante, jamais de modification
         # automatique) — une divergence est signalée à l'enseignant « à relire » (examen 170 : clé 2-C au lieu de 2-B).
-        try:
-            from services.answer_verify import verify_keys as _verify_keys
-            type_warnings += _verify_keys(content, rubric, ask=lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p))
-        except Exception as _e:
-            print(f"WARNING generate-full-exam : vérification de fond non faite : {_e}")
+        if not _keys_checked:      # la boucle de relecture n'a pas pu s'exécuter : repli sur l'ancien avertissement « à relire »
+            try:
+                from services.answer_verify import verify_keys as _verify_keys
+                type_warnings += _verify_keys(content, rubric, ask=lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p))
+            except Exception as _e:
+                print(f"WARNING generate-full-exam : vérification de fond non faite : {_e}")
         for _k_ng, _n_ng in _not_generated:
             type_warnings.append(f"{_n_ng} question(s) « {_TEMPLATES[_k_ng][0]} » n'ont pas pu être générées correctement et ont été retirées : "
                                  f"le sujet compte {len(all_questions)} questions, toujours notées sur {total_points} points. "

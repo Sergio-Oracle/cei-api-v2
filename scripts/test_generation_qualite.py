@@ -76,7 +76,7 @@ try:
     check("aucun avertissement « à relire »", not any('à relire' in w for w in (j.get('type_warnings') or [])), j.get('type_warnings'))
     check("le total reste 4 points", 'TOTAL : 4 / 4 points' in j.get('rubric', ''), j.get('rubric', '')[-100:])
 
-    print('\n== Une question qui reste contestée est signalée, jamais bloquante ==')
+    print('\n== Une question qui reste contestée est RETIRÉE (jamais livrée « à relire »), la génération reste toujours possible ==')
     def fake_stubborn(sp, um, **kw):
         if 'Réponds à chaque question' in um:
             return '\n'.join(f"{m.group(1)}: {'A' if 'AMBIGUE' in m.group(2) else 'B'}" for m in re.finditer(r'(?ms)^Question (\d+) —(.*?)(?=^Question \d+ —|\Z)', um))
@@ -86,8 +86,11 @@ try:
         return qs.rstrip() + "\n\nBARÈME:\n" + '\n\n'.join(f"  • Bonne réponse : B) — car b{i}" for i in range(1, n + 1))
     R.call_claude = fake_stubborn
     r = A.app.test_client().post('/api/subjects/generate-full-exam', headers=H, json=body); j = r.get_json() or {}
-    check("génération réussie malgré une question toujours contestée", r.status_code == 200 and len(re.findall(r'(?m)^Question \d+ —', j.get('content', ''))) == 4, (r.status_code, str(j)[:200]))
-    check("l'enseignant est prévenu (« à relire »)", any('à relire' in w for w in (j.get('type_warnings') or [])), j.get('type_warnings'))
+    cont = j.get('content', '')
+    check("génération réussie malgré une question toujours contestée : 3 questions livrées", r.status_code == 200 and len(re.findall(r'(?m)^Question \d+ —', cont)) == 3, (r.status_code, str(j)[:200]))
+    check("la question douteuse n'est PAS dans le sujet", 'AMBIGUE' not in cont, cont[-300:])
+    check("aucun « à relire » : l'enseignant est prévenu qu'une question a été retirée, le total reste 4 points", not any('à relire' in w for w in (j.get('type_warnings') or []))
+          and any('retirées' in w for w in (j.get('type_warnings') or [])) and 'TOTAL : 4 / 4 points' in j.get('rubric', ''), j.get('type_warnings'))
 finally:
     R.call_claude = real
     s.rollback(); u = s.get(User, adm.id)

@@ -6672,7 +6672,7 @@ D. [Proposition en trop, plausible]""",
         'numerique': ("Réponse numérique", 'NUMERIQUE',
             """Question {n} — [Problème de calcul dont la réponse est UN nombre] ............. (X pts) [NUMERIQUE]
 [Données de l'énoncé si nécessaire]""",
-            "chaque titre se termine par [NUMERIQUE] ; la réponse attendue est un seul nombre (préciser l'unité et l'arrondi dans l'énoncé) ; l'énoncé est COMPLET : toutes les données et hypothèses nécessaires y figurent (ex. précise si les biais sont comptés), le calcul est déterministe et sa réponse unique ; refais le calcul étape par étape avant d'écrire la valeur",
+            "chaque titre se termine par [NUMERIQUE] ; la réponse attendue est un seul nombre (préciser l'unité et l'arrondi dans l'énoncé) ; l'énoncé est COMPLET et AUTOSUFFISANT : toutes les données et hypothèses nécessaires y figurent (ex. précise si les biais sont comptés) et AUCUNE constante n'est à connaître de mémoire (taille de vocabulaire, nombre de couches, dimensions… sont DONNÉES), le calcul est déterministe et sa réponse unique ; refais le calcul étape par étape avant d'écrire la valeur",
             "  • Calcul : 12*(3+4)  (l'EXPRESSION arithmétique du calcul : chiffres, + - * / ** et parenthèses uniquement)\n  • Valeur : 84 (± 0,5 %)  (le résultat ; le serveur recalcule l'expression et corrige ta valeur si elle diffère ; tolérance en % ou absolue)"),
         'cloze': ("Champs à compléter dans un texte (cloze)", 'CLOZE',
             """Question {n} — [Titre court] ............. (X pts) [CLOZE]
@@ -6747,6 +6747,8 @@ C) [Sous-question c) — DOIT s'appuyer sur b) (et/ou a)), poursuivant la même 
     }
     difficulty_spread_line = _DIFFICULTY_SPREAD.get(difficulty, _DIFFICULTY_SPREAD['Moyen'])
 
+    import time as _time_req
+    _req_t0 = _time_req.time()                 # début de la requête (budget de durée : 600 s au plus côté serveur)
     try:
         # ── Génération PAR LOTS, un type de question à la fois ──────────────
         # Retour Atelier CEI 7/08 : au-delà d'un certain nombre de questions,
@@ -6774,7 +6776,7 @@ C) [Sous-question c) — DOIT s'appuyer sur b) (et/ou a)), poursuivant la même 
         # plus aucun risque de trou, de titre corrompu ou de barème incohérent.
         _TOKENS_PER_TYPE = {
             'qcm': 180, 'qcm_multi': 220, 'vf': 130, 'appariement': 280,
-            'cloze': 260, 'calculee': 220, 'association': 360, 'tri': 280, 'ordre': 200, 'trous': 240, 'court': 100, 'numerique': 170,
+            'cloze': 260, 'calculee': 220, 'association': 360, 'tri': 280, 'ordre': 200, 'trous': 240, 'court': 100, 'numerique': 450,
             'code': 550, 'open': 550, 'subopen': 900,
         }
         _SAFE_BATCH_TOKENS = 5000  # budget de sortie par appel — bien en-deçà des plafonds réels observés (paliers gratuits Groq/OpenRouter, délai Ollama/gunicorn)
@@ -6869,6 +6871,7 @@ Règles ABSOLUES :
 - RÉPARTITION DE LA DIFFICULTÉ (OBLIGATOIRE) : {difficulty_spread_line} — chaque titre se termine par un second marqueur [Facile], [Moyen] ou [Difficile] juste après le marqueur de type, reflétant le niveau réel de CETTE question précise
 - Langage académique et rigoureux en français, adapté au niveau {student_level}
 - Aucune question vide, aucun texte de substitution, aucun commentaire entre crochets à la place d'un énoncé réel
+- Chaque énoncé est rédigé UNE SEULE FOIS, proprement : aucun brouillon, aucune auto-correction, aucune remarque du type « correction de la stratégie », « attendez » ou « reprenons » ; ni raisonnement à voix haute dans l'énoncé ou le barème
 
 Puis, sur une nouvelle ligne EXACTEMENT "BARÈME:", pour CHAQUE question DANS LE MÊME ORDRE, un bloc de critères séparé par une ligne vide (SANS répéter le titre ni le numéro de la question, juste les critères), au format :
 {_t_rubric_rule.strip()}
@@ -6876,7 +6879,7 @@ Le barème doit reprendre EXACTEMENT les points imposés ci-dessus pour chaque q
 
 Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères — rien d'autre (pas de préambule, pas de titre de section, pas de commentaire)."""
 
-            _batch_tokens = min(12000, 1200 + n * _TOKENS_PER_TYPE[type_key])
+            _batch_tokens = min(12000, max(3000, 1200 + n * _TOKENS_PER_TYPE[type_key]))     # plancher 3000 : une question isolée (remplacement) était coupée avant son barème
             raw = call_claude("", batch_prompt, temperature=0.2, max_tokens=_batch_tokens,
                                label=f"generate-full-exam:{type_key}[n={n}]").strip()
             raw = _TEMPLATE_LEAK_RE.sub('', raw).strip()
@@ -6996,7 +6999,7 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
         # RETIRÉE (jamais livrée « à relire » : 02/12/2026) et signalée comme non générée ; ses points sont redistribués plus bas.
         _keys_checked = False
         try:
-            from services.answer_verify import disagreements as _disagree
+            from services.answer_verify import disagreements as _disagree, factual_flags as _facts
 
             def _tmp_texts(_qs):
                 _cs, _rs = [], []
@@ -7010,11 +7013,18 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
 
             _ask_2 = lambda _p: call_claude("Tu es un enseignant universitaire rigoureux.", _p, temperature=0.0, label='verify-keys')     # lectures déterministes
             _swaps = 0
-            _MAX_ROUNDS, _MAX_SWAPS, _DEADLINE_S = 4, 20, 300
+            # Bornes réglables (génération hors serveur web, sans la limite de 10 min) ; valeurs par défaut = production
+            _MAX_ROUNDS, _MAX_SWAPS, _DEADLINE_S = int(os.getenv('CEI_GEN_MAX_ROUNDS', '4')), int(os.getenv('CEI_GEN_MAX_SWAPS', '20')), int(os.getenv('CEI_GEN_DEADLINE_S', '300'))
             import time as _time
             _loop_t0 = _time.time()                                # borne de durée : la génération complète doit rester sous les 10 min des délais du serveur
+            _DROP_AT_S, _BACKFILL_UNTIL_S = int(os.getenv('CEI_GEN_DROP_AT_S', '330')), int(os.getenv('CEI_GEN_BACKFILL_S', '400'))                # secondes depuis le DÉBUT de la requête : le serveur coupe à 600 s (nginx, gunicorn)
+            _backfill = []                                         # (type, points) des questions retirées : on tente de les REMPLACER par une question simple et vérifiée
             _passes = [0] * len(all_questions)                     # tours de relecture réussis par question : 2 exigés (une relecture isolée peut laisser passer une question ambiguë)
             _bad_rounds = 0
+            # Question SIMPLE, autosuffisante : utilisée dès qu'un emplacement a échoué 2 fois, puis pour REMPLACER une question retirée (elle doit réussir DEUX relectures propres)
+            _HINT_SIMPLE = ("- ATTENTION : les versions précédentes de ce type de question ont été REJETÉES (réponse contestée). Écris une question SIMPLE et entièrement "
+                            "AUTOSUFFISANTE : toutes les données dans l'énoncé, aucune connaissance de mémoire requise, UNE seule réponse possible et évidente pour qui a suivi le cours.")
+            _slot_fails = {}                                       # échecs de remplacement par emplacement
             for _round in range(_MAX_ROUNDS + 8):
                 _todo = [_i for _i in range(len(all_questions)) if _passes[_i] < 2]      # une question déjà validée deux fois n'est plus relue
                 if not _todo:
@@ -7022,17 +7032,21 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                     break
                 _tc, _tr = _tmp_texts([all_questions[_i] for _i in _todo])
                 _disputes = {_todo[int(_n) - 1]: (_mk, _k, _a) for _n, _mk, _k, _a in _disagree(_tc, _tr, ask=_ask_2) if 0 < int(_n) <= len(_todo)}
+                for _n, _why in _facts(_tc, _tr, ask=_ask_2).items():              # contenu techniquement faux (la clé peut être « juste » alors que la définition est fausse)
+                    if 0 < int(_n) <= len(_todo):
+                        _disputes.setdefault(_todo[int(_n) - 1], ('FAIT', None, _why))
                 for _i in _todo:
                     _passes[_i] = 0 if _i in _disputes else _passes[_i] + 1
                 _bad = sorted(_disputes)
                 if not _bad:
                     continue
                 _bad_rounds += 1
-                if _bad_rounds > _MAX_ROUNDS or _swaps >= _MAX_SWAPS or _time.time() - _loop_t0 > _DEADLINE_S:
+                if _bad_rounds > _MAX_ROUNDS or _swaps >= _MAX_SWAPS or _time.time() - _loop_t0 > _DEADLINE_S or _time.time() - _req_t0 > _DROP_AT_S:
                     for _i in reversed(_bad):                     # encore contestée après tous les essais : retirée, jamais livrée douteuse
                         if 0 <= _i < len(all_questions):
                             _gone = all_questions.pop(_i); _passes.pop(_i)
                             _not_generated.append((_gone['type_key'], 1))
+                            _backfill.append((_gone['type_key'], _gone['points']))
                     print(f"WARNING generate-full-exam : {len(_bad)} question(s) à clé non confirmée retirée(s) après {_swaps} remplacement(s)")
                     _keys_checked = True
                     break
@@ -7043,24 +7057,65 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                     from services.answer_verify import _show as _show_ans
                     _mk_d, _k_d, _a_d = _disputes.get(_i, ('', None, None))
                     # Retour d'information au générateur : la version rejetée, la clé qu'il avait écrite et ce que les relecteurs ont trouvé
-                    _hint = ("- ATTENTION : la version précédente de cette question a été REJETÉE : la clé « " + (_show_ans(_mk_d, _k_d) if _k_d is not None else '?') +
+                    if _mk_d == 'FAIT':
+                        _hint = ("- ATTENTION : la version précédente de cette question a été REJETÉE pour une ERREUR FACTUELLE : « " + str(_a_d)[:200] + " ». Écris une NOUVELLE question, "
+                                 "différente, dont TOUTES les affirmations (définitions, chiffres, formules) sont techniquement exactes ; vérifie chacune avant de répondre.")
+                    else:
+                      _hint = ("- ATTENTION : la version précédente de cette question a été REJETÉE : la clé « " + (_show_ans(_mk_d, _k_d) if _k_d is not None else '?') +
                              " » n'a pas été retrouvée par des relecteurs indépendants (ils répondent « " + (_show_ans(_mk_d, _a_d) if _a_d is not None else '?') +
                              " »). Écris une NOUVELLE question, différente, dont UNE SEULE réponse est indiscutable : énoncé précis et complet, sans piège ni formulation équivoque, "
                              "éléments clairement distincts ; vérifie ta clé élément par élément avant de répondre.") if _k_d is not None else ''
+                    _slot_fails[_i] = _slot_fails.get(_i, 0) + 1
+                    if _slot_fails[_i] >= 2:                       # deux refontes déjà contestées : on passe à une question SIMPLE et autosuffisante
+                        _hint = (_hint + "\n" if _hint else '') + _HINT_SIMPLE
                     for _try in range(3):
                         try:
                             _one = _generate_type_batch(_q['type_key'], [_q['points']], _hint)
                         except Exception as _e:
                             print(f"WARNING generate-full-exam : remplacement d'une question contestée impossible : {_e}")
                             continue
-                        if not _one or _gen_defects(_q['type_key'], _one[0][0], _one[0][1]):
+                        if not _one:
+                            print(f"INFO generate-full-exam : remplacement {_q['type_key']} rejeté : aucune question lue")
+                            continue
+                        _dfx = _gen_defects(_q['type_key'], _one[0][0], _one[0][1])
+                        if _dfx:
+                            print(f"INFO generate-full-exam : remplacement {_q['type_key']} rejeté : {_dfx}")
                             continue
                         if any(_similarity(_one[0][0][:300], _o['content_block'][:300]) >= DUPLICATE_THRESHOLD for _o in all_questions):
+                            print(f"INFO generate-full-exam : remplacement {_q['type_key']} rejeté : doublon d'une question existante")
                             continue
                         all_questions[_i] = {'type_key': _q['type_key'], 'content_block': _one[0][0], 'rubric_block': _one[0][1],
                                              'points': _q['points'], 'defects': []}
                         _passes[_i] = 0
                         _swaps += 1
+                        break
+            for _tk, _pts_b in _backfill:
+                for _try in range(2):
+                    if _time.time() - _req_t0 > _BACKFILL_UNTIL_S:
+                        break
+                    try:
+                        _one = _generate_type_batch(_tk, [_pts_b], _HINT_SIMPLE)
+                    except Exception as _e:
+                        print(f"WARNING generate-full-exam : remplacement d'une question retirée impossible : {_e}")
+                        continue
+                    if not _one or _gen_defects(_tk, _one[0][0], _one[0][1]):
+                        continue
+                    if any(_similarity(_one[0][0][:300], _o['content_block'][:300]) >= DUPLICATE_THRESHOLD for _o in all_questions):
+                        continue
+                    _cand = {'type_key': _tk, 'content_block': _one[0][0], 'rubric_block': _one[0][1], 'points': _pts_b, 'defects': []}
+                    _clean_c = True
+                    for _k2 in range(2):
+                        _tc2, _tr2 = _tmp_texts([_cand])
+                        if _disagree(_tc2, _tr2, ask=_ask_2):
+                            _clean_c = False
+                            break
+                    if _clean_c:
+                        all_questions.append(_cand)
+                        for _j, (_nk, _nn) in enumerate(_not_generated):
+                            if _nk == _tk:
+                                _not_generated.pop(_j)
+                                break
+                        print(f"INFO generate-full-exam : question « {_tk} » retirée REMPLACÉE par une question vérifiée")
                         break
             if _swaps:
                 print(f"INFO generate-full-exam : {_swaps} question(s) à clé contestée remplacée(s)")

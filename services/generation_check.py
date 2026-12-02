@@ -25,6 +25,8 @@ _TEMPLATE_NOTE_RE = re.compile(
     r"l['’]EXPRESSION arithmétique du calcul|le résultat\s*;\s*le serveur recalcule)[^)]*\)"
     r"|Calcul\s*:\s*12\*\(3\+4\)(?!\d)|le serveur recalcule l['’]expression"
     r"|réponse principale\s*\|\s*variante acceptable|Vrai\s*\(ou Faux\)|\[critère attendu\]|\[critère[^\]]*\]", re.I)
+# Brouillons / auto-corrections de l'IA laissés dans le texte (constat du 02/12/2026 : « *Correction de la stratégie pour garantir l'unicité…* » au milieu d'un énoncé)
+_DRAFT_RE = re.compile(r"(?i)(?:\*?\s*correction de la stratégie|\battendez\b|\breprenons\b|\bje me corrige\b|\bhmm+\b|\bwait,|\blet me\b|\bnote de l['’]IA\b|\bbrouillon\b)")
 _KEY_X_RE = re.compile(r'(?:Bonnes?\s+réponses?)\s*:\s*X\)', re.I)
 _CRITERE_Z_RE = re.compile(r'Critère\s*:\s*Z\s*pts', re.I)
 
@@ -86,6 +88,9 @@ def defects(type_key: str, content_block: str, rubric_block: str) -> list:
     """Défauts certains d'une question générée (liste de phrases pour l'enseignant, vide si la question est complète)."""
     out = []
     c, r = content_block or '', rubric_block or ''
+    dr = _DRAFT_RE.search(c) or _DRAFT_RE.search(r)
+    if dr:
+        out.append(f"l'énoncé ou le barème contient un brouillon ou une auto-correction de l'IA (« {dr.group(0).strip()} »)")
     ph = placeholder_in(c)
     if ph:
         out.append(f"l'énoncé contient encore du texte de gabarit ({ph})")

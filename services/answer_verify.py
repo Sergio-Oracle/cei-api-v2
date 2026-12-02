@@ -185,7 +185,7 @@ def _read(content: str, rubric: str, ask, only_nums, careful: bool) -> list:
     body = '\n\n'.join(_for_reader(mk, txt) for _, mk, txt in todo)
     if careful:
         prompt = ("Tu es un enseignant universitaire rigoureux et soigneux qui corrige un sujet. Réponds à chaque question ci-dessous en raisonnant soigneusement étape par étape "
-                  "(vérifie chaque élément, chaque proposition, chaque opération), puis donne ta réponse.\n"
+                  "(vérifie chaque élément, chaque proposition, chaque opération) mais de façon CONCISE : quelques lignes par question, sans recopier l'énoncé ; puis donne ta réponse.\n"
                   "Termine par une section commençant par la ligne « RÉPONSES FINALES » puis UNE ligne par question, sous la forme NUMÉRO: RÉPONSE "
                   "— sans guillemets ni crochets.\n" + _FORMATS +
                   "Si tu n'es pas certain d'une réponse, écris par exemple « 16: ? ».\n\n" + body)
@@ -242,6 +242,73 @@ def disagreements(content: str, rubric: str, ask=None, only_nums=None, adjudicat
     except Exception as e:
         print(f"[answer_verify] vérification non faite : {e}")
         return []
+
+
+def _filled_text(question: str, key_block: str) -> str:
+    """Texte à trous / à champs COMPLÉTÉ avec la bonne réponse du barème (« » si le type n'est pas un texte à compléter ou si la clé est illisible).
+    Sert au contrôle factuel : une phrase incohérente une fois complétée (« le mécanisme d'attention 512 est intrinsèquement permuté ») est une question à refaire."""
+    try:
+        from services.question_types import extract_keys_from_block
+        head = question.split('\n', 1)[0]
+        body = question.split('\n', 1)[1] if '\n' in question else ''
+        k = extract_keys_from_block(key_block or '')
+        if re.search(r'\[CLOZE\]', head, re.I) and k.get('fields'):
+            opts = {int(m.group(1)): [o.strip().strip('[]').strip() for o in m.group(2).split('|')]
+                    for m in re.finditer(r'(?m)^\s*-\s*(\d+)\s+CHOIX\s*:\s*(.+)$', body)}
+            text = re.sub(r'(?m)^\s*-\s*\d+\s+(?:COURT|NUM|CHOIX).*$', '', body).strip()
+
+            def val(n):
+                v = k['fields'].get(n, '?')
+                if n in opts:
+                    m = re.match(r'\s*([A-Za-z])\b', v)
+                    if m and 0 <= ord(m.group(1).upper()) - 65 < len(opts[n]):
+                        return opts[n][ord(m.group(1).upper()) - 65]
+                return re.split(r'\s*\|\s*', re.sub(r'\(\s*[±+].*?\)', '', v))[0].strip()
+            return re.sub(r'\{(\d+)\}', lambda m: f"[{val(int(m.group(1)))}]", text)
+        if re.search(r'\[TROUS\]', head, re.I) and k.get('pairs'):
+            opts = {m.group(1).upper(): m.group(2).strip() for m in re.finditer(r'(?m)^\s*([A-H])\s*[\).]\s+(.+)$', body)}
+            text = re.sub(r'(?m)^\s*[A-H]\s*[\).]\s+.+$', '', body).strip()
+            return re.sub(r'\{(\d+)\}', lambda m: f"[{opts.get(k['pairs'].get(int(m.group(1)), ''), '?')}]", text)
+    except Exception:
+        pass
+    return ''
+
+
+_FACT_RE = re.compile(r'(?m)^[^\d\n]*?(\d{1,3})\s*[:=]\s*ERREUR\b\s*[—\-–:]*\s*(.*?)\s*$', re.I)
+
+
+def factual_flags(content: str, rubric: str, ask=None, only_nums=None) -> dict:
+    """{numéro: raison} des questions dont le CONTENU est techniquement faux (définition, chiffre, formule ou affirmation fausse, confusion de deux notions).
+
+    La relecture des clés ne le voit pas : la bonne réponse reste la seule possible alors que sa définition est fausse (02/12/2026 : « l'architecture Transformer est
+    intrinsèquement récurrente », « LayerNorm … écart type du batch »). Un relecteur reçoit l'énoncé ET la bonne réponse ; il ne signale que les erreurs CERTAINES.
+    Vide si tout va bien ou si la vérification n'a pas pu se faire (jamais d'exception)."""
+    try:
+        from routes.exams import _extract_correct_answers  # noqa: F401  (même contexte d'import que les autres contrôles)
+        qs = {m.group(1): m.group(2) for m in _Q_RE.finditer(content or '')}
+        rs = {m.group(1): m.group(2) for m in _Q_RE.finditer(rubric or '')}
+        nums = [n for n in qs if (only_nums is None or n in {str(x) for x in only_nums})][:MAX_QUESTIONS]
+        if not nums:
+            return {}
+        if ask is None:
+            from services.ai_service import call_ai_simple as ask
+        def _entry(n):
+            e = f"Question {n} —{qs[n].rstrip()}\nBARÈME (bonne réponse) :{rs.get(n, '').rstrip()}"
+            filled = _filled_text(f"Question {n} —{qs[n]}", rs.get(n, ''))
+            return e + (f"\nTEXTE COMPLÉTÉ AVEC LA BONNE RÉPONSE : {filled}" if filled else '')
+        body = '\n\n'.join(_entry(n) for n in nums)
+        prompt = ("Tu es un expert reviseur de sujets d'examen universitaires. Pour CHAQUE question ci-dessous, l'énoncé ET la bonne réponse (barème) sont donnés.\n"
+                  "Vérifie la justesse TECHNIQUE du contenu : une définition, un chiffre, une formule ou une affirmation placée dans la bonne réponse (ou dans un élément à "
+                  "associer, classer ou ordonner) est-elle FAUSSE, ou confond-elle deux notions (ex. BatchNorm pour LayerNorm, Transformer « récurrent ») ?\n"
+                  "Pour un texte à trous ou à champs, le TEXTE COMPLÉTÉ est fourni : s'il n'est pas une phrase grammaticale, cohérente et vraie (ex. un nombre à la place d'un nom, un sens absurde), réponds ERREUR.\n"
+                  "Ne signale QUE les erreurs CERTAINES : en cas de doute raisonnable, réponds OK. Ne signale PAS les propositions volontairement fausses d'un Vrai/Faux, ni les "
+                  "leurres d'une association (ils doivent seulement ne correspondre à aucune notion), ni les imprécisions de style.\n"
+                  "Réponds en une ligne par question : « NUMÉRO: OK » ou « NUMÉRO: ERREUR — la phrase fausse et pourquoi, en 15 mots ». Rien d'autre.\n\n" + body)
+        raw = ask(prompt) or ''
+        return {m.group(1): (m.group(2) or 'contenu techniquement faux').strip() for m in _FACT_RE.finditer(raw) if m.group(1) in qs}
+    except Exception as e:
+        print(f"[answer_verify] contrôle factuel non fait : {e}")
+        return {}
 
 
 def verify_keys(content: str, rubric: str, ask=None, only_nums=None) -> list:

@@ -105,6 +105,31 @@ check("classement : catégories lettrées (A = …) et éléments numérotés po
 r = _for_reader('ASSOCIATION', "Question 6 — T (1 pts) [ASSOCIATION]\n- Notion X\n- Notion Y\nA. def")
 check("association : notions numérotées pour le lecteur", '1. Notion X' in r and '2. Notion Y' in r and 'A. def' in r, r)
 
+print('\n== Contrôle factuel : une définition fausse est repérée même si la clé est « juste » ==')
+from services.answer_verify import factual_flags
+FC = ("Question 1 — Rôle ............. (1 pts) [Facile] [ASSOCIATION]\n- Encodage positionnel\n- LayerNorm\nA. Ajoute la position car le Transformer est intrinsèquement récurrent.\nB. Normalise sur les features d'un token.\nC. Leurre.\n\n"
+      "Question 2 — Mot ............. (1 pts) [Facile] [COURT]\nQuel est le token de fin de séquence dans BERT ?\n")
+FR = "Question 1 — Rôle (1 pts)\n  • Réponse : 1-A, 2-B\n\nQuestion 2 — Mot (1 pts)\n  • Réponses acceptées : [SEP]\n"
+ff = factual_flags(FC, FR, ask=lambda p: "1: ERREUR — le Transformer n'est pas récurrent, il est parallèle\n2: OK")
+check("la question à définition fausse est signalée avec la raison, l'autre non", list(ff) == ['1'] and 'récurrent' in ff['1'], ff)
+check("« je ne sais pas » / tout OK : aucun signalement", factual_flags(FC, FR, ask=lambda p: "1: OK\n2: OK") == {} and factual_flags(FC, FR, ask=lambda p: "1: ?\n2: ?") == {})
+check("IA indisponible : jamais d'erreur, aucun signalement", factual_flags(FC, FR, ask=lambda p: (_ for _ in ()).throw(Exception('panne'))) == {})
+from services.answer_verify import _filled_text
+CQ = "Question 3 — Mécanisme ............. (1 pts) [Difficile] [CLOZE]\nL'encodage {1} est ajouté car l'attention {2} est intrinsèquement {3}.\n- 1 COURT\n- 2 NUM\n- 3 CHOIX : [permuté] | [séquentiel] | [hiérarchique]\n"
+CK = "Question 3 — Mécanisme (1 pts)\n  • Champs : 1=Sinus|Cosinus ; 2=512 (± 10) ; 3=A\n"
+ft = _filled_text(CQ, CK)
+check("texte à champs complété avec la bonne réponse (1er mot accepté, nombre, option choisie)", ft == "L'encodage [Sinus] est ajouté car l'attention [512] est intrinsèquement [permuté].", ft)
+TQ = "Question 4 — Étape ............. (1 pts) [Facile] [TROUS]\nOn applique {1} puis {2}.\nA. la normalisation\nB. le softmax\nC. un leurre\n"
+check("texte à trous complété avec la proposition de la clé", _filled_text(TQ, "  • Réponse : 1-B, 2-A") == "On applique [le softmax] puis [la normalisation].", _filled_text(TQ, "  • Réponse : 1-B, 2-A"))
+check("autre type de question : aucun texte complété", _filled_text("Question 1 — t (1 pts) [QCM]\nA) a\nB) b", "  • Bonne réponse : A)") == '')
+seenf = []
+factual_flags(CQ + "\n", CK, ask=lambda p: (seenf.append(p), "3: OK")[1])
+check("le relecteur factuel reçoit le TEXTE COMPLÉTÉ pour juger sa cohérence", 'TEXTE COMPLÉTÉ AVEC LA BONNE RÉPONSE : L\'encodage [Sinus]' in seenf[0] and 'cohérente et vraie' in seenf[0], seenf[0][-300:])
+seen = []
+def ask_f(p): seen.append(p); return "1: OK\n2: OK"
+factual_flags(FC, FR, ask=ask_f)
+check("le relecteur reçoit l'énoncé ET la bonne réponse (barème)", 'Réponse : 1-A, 2-B' in seen[0] and 'récurrent' in seen[0], seen[0][-300:])
+
 print('\n== Réponse numérique : le SERVEUR calcule la valeur du barème ==')
 from routes.exams import _numeric_key_from_expression as nk
 o = nk("  • Calcul : 3*(512*512+512)+512*512+512  (expression)\n  • Tolérance : 0,5 %")
@@ -120,6 +145,9 @@ leak = "  • Calcul : 12*(3+4)  (l'EXPRESSION arithmétique du calcul : chiffre
 qn = "Question 3 — Paramètres ............. (1 pts) [Difficile] [NUMERIQUE]\nCalculez le nombre de paramètres d'un modèle BERT-base avec d = 768.\n"
 check("gabarit numérique recopié tel quel dans le barème = question défectueuse (refaite)", any('recopié' in d or 'rempli' in d for d in gdef('numerique', qn, leak)), gdef('numerique', qn, leak))
 check("… même sans les notes explicatives, l'expression de l'exemple (12*(3+4)) trahit la copie", any('recopié' in d or 'rempli' in d for d in gdef('numerique', qn, "  • Calcul : 12*(3+4)\n  • Valeur : 84 (± 0,5 %)")), gdef('numerique', qn, "  • Calcul : 12*(3+4)\n  • Valeur : 84 (± 0,5 %)"))
+dq = "Question 3 — Paramètres ............. (1 pts) [Difficile] [NUMERIQUE]\nConsidérons BERT.\n\n*Correction de la stratégie pour garantir l'unicité absolue* : calculons seulement les couches.\n"
+check("brouillon / auto-correction de l'IA dans l'énoncé = question défectueuse (refaite)", any('brouillon' in d for d in gdef('numerique', dq, "  • Valeur : 85054464 (± 0,5 %)")), gdef('numerique', dq, "  • Valeur : 85054464 (± 0,5 %)"))
+check("une question normale mentionnant « correction » (ex. correction d'erreur) n'est pas signalée", not any('brouillon' in d for d in gdef('numerique', "Question 1 — T (1 pts) [NUMERIQUE]\nCalculez la correction apportée par le biais.\n", "  • Valeur : 5 (± 1)")))
 check("un vrai barème numérique n'est pas signalé", gdef('numerique', qn, "  • Valeur : 85054464 (± 0,5 %)") == [], gdef('numerique', qn, "  • Valeur : 85054464 (± 0,5 %)"))
 check("sans « Calcul » : barème laissé tel quel", nk("  • Valeur : 12,5 (± 0,1)") == "  • Valeur : 12,5 (± 0,1)")
 check("expression illisible ou dangereuse : barème laissé tel quel", nk("  • Calcul : __import__('os')") == "  • Calcul : __import__('os')" and nk("  • Calcul : 9**99") == "  • Calcul : 9**99")
@@ -236,6 +264,36 @@ try:
     check("clé d'ordre contestée par les deux lectures à chaque essai : les questions d'ordre sont retirées, les autres restent", code == 200 and '[ORDRE]' not in cont and '[COURT]' in cont, (code, str(j)[:200]))
     check("… le total reste 6 points et AUCUN « à relire » n'est livré", 'TOTAL : 6 / 6 points' in j.get('rubric', '') and not any('à relire' in w for w in (j.get('type_warnings') or [])), (j.get('rubric', '')[-60:], j.get('type_warnings')))
     check("… l'enseignant est prévenu que des questions ont été retirées", any('retirées' in w for w in (j.get('type_warnings') or [])), j.get('type_warnings'))
+    # contenu techniquement FAUX (clé juste) : la question est refaite avec la raison dans la consigne
+    state_f = {'asked_hint': False}
+    def fake_fact(sp, um, **kw):
+        if 'Vérifie la justesse TECHNIQUE' in um:
+            return '\n'.join(f"{m.group(1)}: ERREUR — affirmation fausse" if 'CONTENUFAUX' in m.group(2) else f"{m.group(1)}: OK"
+                             for m in re.finditer(r'(?ms)^Question (\d+) —(.*?)(?=^Question \d+ —|\Z)', um))
+        if 'Réponds à chaque question' in um:
+            return '\n'.join(f"{m.group(1)}: C, A, D, B" for m in re.finditer(r'(?ms)^Question (\d+) —(.*?)(?=^Question \d+ —|\Z)', um) if '[ORDRE]' in m.group(2).split('\n', 1)[0])
+        out = fake(sp, um, **kw)
+        if 'ERREUR FACTUELLE' in um:
+            state_f['asked_hint'] = True
+            return out
+        return out.replace('Titre ', 'CONTENUFAUX ', 1)
+    R.call_claude = fake_fact
+    code, j = post(['Remise en ordre'], 2, 2, {})
+    cont = j.get('content', '')
+    check("question au contenu faux : refaite (la raison figure dans la consigne du générateur), sujet complet", code == 200 and 'CONTENUFAUX' not in cont and state_f['asked_hint']
+          and len(re.findall(r'(?m)^Question \d+ —', cont)) == 2, (code, state_f, str(j.get('type_warnings'))[:200]))
+    # question ambiguë à chaque refonte : REMPLACÉE par une question simple vérifiée (le sujet reste complet, rien n'est retiré)
+    def fake_backfill(sp, um, **kw):
+        if 'Réponds à chaque question' in um:
+            return '\n'.join(f"{m.group(1)}: {'B, A, C, D' if 'AMBIGUE' in m.group(2) else 'C, A, D, B'}" for m in re.finditer(r'(?ms)^Question (\d+) —(.*?)(?=^Question \d+ —|\Z)', um) if '[ORDRE]' in m.group(2).split('\n', 1)[0])
+        out = fake(sp, um, **kw)
+        return out if 'SIMPLE et entièrement' in um else out.replace('Titre ', 'AMBIGUE ')
+    R.call_claude = fake_backfill
+    code, j = post(['Remise en ordre'], 3, 3, {})
+    cont = j.get('content', '')
+    check("ordre ambigu à chaque refonte : les 3 questions sont REMPLACÉES par des versions simples vérifiées (rien n'est retiré)",
+          code == 200 and len(re.findall(r'(?m)^Question \d+ —', cont)) == 3 and 'AMBIGUE' not in cont and not any('retirées' in w for w in (j.get('type_warnings') or [])), (code, str(j.get('type_warnings'))[:200], cont[-200:]))
+    check("… total 3 points, aucun « à relire »", 'TOTAL : 3 / 3 points' in j.get('rubric', '') and not any('à relire' in w for w in (j.get('type_warnings') or [])), j.get('rubric', '')[-60:])
     R.call_claude = fake                    # (les scénarios précédents ont installé des lecteurs qui contestent)
     print("\n== Tous les types combinés : total, parties et barème restent justes ==")
     ALL = [v for k, v in LABELS.items() if k != 'qcm']

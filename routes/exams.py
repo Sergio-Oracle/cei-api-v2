@@ -7019,7 +7019,7 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                         break
                     continue
                 _clean = 0
-                if _round >= _MAX_ROUNDS or _swaps >= _MAX_SWAPS or _time.time() - _loop_t0 > 300:
+                if _round >= _MAX_ROUNDS or _swaps >= _MAX_SWAPS or _time.time() - _loop_t0 > 240:
                     for _i in reversed(_bad):                     # encore contestée après tous les essais : retirée, jamais livrée douteuse
                         if 0 <= _i < len(all_questions):
                             _gone = all_questions.pop(_i)

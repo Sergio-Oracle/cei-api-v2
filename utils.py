@@ -71,13 +71,13 @@ def calculate_content_hash(content):
 # EXTRACTION DE TEXTE (avec OCR si nécessaire)
 # ============================================================================
 
-def extract_text_from_file(filepath):
-    """Extraire le texte d'un fichier PDF, DOC/DOCX ou TXT"""
+def extract_text_from_file(filepath, math_report=None):
+    """Extraire le texte d'un fichier PDF, DOC/DOCX ou TXT (`math_report` : voir extract_text_from_pdf)"""
     ext = filepath.lower().split('.')[-1]
 
     try:
         if ext == 'pdf':
-            return extract_text_from_pdf(filepath)
+            return extract_text_from_pdf(filepath, math_report=math_report)
         elif ext in ('docx', 'doc'):
             return extract_text_from_word(filepath)
         elif ext == 'txt':
@@ -304,8 +304,25 @@ def _pdf_page_text(page) -> str:
     return '\n'.join(text for _, text in sorted(lines, key=lambda l: l[0]))
 
 
-def extract_text_from_pdf(filepath):
-    """Extraire le texte d'un PDF : pdfplumber → pypdf → OCR tesseract."""
+def extract_text_from_pdf(filepath, math_report=None):
+    """Extraire le texte d'un PDF : formules (géométrie) → pdfplumber → pypdf → OCR tesseract.
+
+    `math_report` (liste facultative) reçoit le `Report` de services.pdf_math_reader quand le PDF contient des formules :
+    ses `images` sont les lignes qu'on n'a pas pu lire avec certitude (repli : image fidèle, jamais une formule devinée)."""
+    # 0. Formules (exposants, indices, fractions, sommes, racines) : lues par la géométrie du PDF, pas aplaties
+    try:
+        from services.pdf_math_reader import pdf_has_math, read_pdf
+        if pdf_has_math(filepath):
+            text, rep = read_pdf(filepath, plain_page=_pdf_page_text)
+            if text and not _is_garbled(text):
+                if math_report is not None:
+                    math_report.append(rep)
+                print(f"lecteur de formules OK — {len(text)} caractères, pages {rep.pages_math}, structures {rep.structures}, lignes en image {len(rep.images)}")
+                return text
+            print("lecteur de formules : texte vide ou illisible, bascule pdfplumber")
+    except Exception as e:
+        print(f"lecteur de formules erreur : {e}")
+
     # 1. pdfplumber (meilleur support CMap/CIDFont)
     try:
         import pdfplumber

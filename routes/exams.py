@@ -277,14 +277,11 @@ def create_online_exam():
             session.close()
             return jsonify({'error': str(_pe), **({'tutor': True} if _tutor else {})}), 403
 
-        # Jamais d'examen sur un sujet en erreur (question non lue, bonne réponse absente du barème, formules perdues…) : c'est refusé à la CRÉATION, pas signalé la veille
-        # (examen 256, 03/12/2026). `force` reste possible pour un sujet volontairement sans correction automatique.
+        # Aucun refus à la création (décision du 03/12/2026 : la plateforme doit LIRE juste le sujet à l'import, pas bloquer l'enseignant) ;
+        # les éventuels défauts restants sont seulement renvoyés dans la réponse (`subject_warnings`) et surveillés par le contrôle d'avant-examen.
         from services.subject_check import analyze as _subject_analyze_create
         _chk_create = _subject_analyze_create(subject.content or '', subject.rubric)
-        if not _chk_create['ok'] and not data.get('force'):
-            session.close()
-            return jsonify({'error': 'Le sujet contient des problèmes à corriger avant de programmer cet examen : ' + ' | '.join(i['message'] for i in _chk_create['issues'] if i['level'] == 'error'),
-                            'needs_confirmation': True, 'field': 'subject_id', 'subject_check': _chk_create}), 409
+        _subject_warnings = [i['message'] for i in _chk_create['issues'] if i['level'] == 'error']
 
         # Le frontend envoie la valeur brute du datetime-local + "Z"
         # (ex: "2026-03-30T18:05:00Z"). Dakar = UTC+0, donc la valeur
@@ -409,7 +406,7 @@ def create_online_exam():
         from services.moodle_calendar import schedule_sync; schedule_sync(exam_dict['id'])  # date publiée dans le calendrier Moodle (arrière-plan)
         # Liste des inscrits relue dans Moodle maintenant, sans attendre la surveillance automatique.
         from services.moodle_auto import schedule_course_sync; schedule_course_sync(moodle_ec_code)
-        return jsonify({'success': True, 'exam': exam_dict, 'proctor_conflicts': proctor_conflicts}), 201
+        return jsonify({'success': True, 'exam': exam_dict, 'proctor_conflicts': proctor_conflicts, 'subject_warnings': _subject_warnings}), 201
     except Exception as e:
         print(f"Erreur create_online_exam: {e}")
         try: session.rollback(); session.close()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """Import d'un énoncé + corrigé annoté « Réponse : D, E » (examen 256, UFC, 03/12/2026) : barème écrit SANS IA, type « plusieurs réponses » déduit de la consigne,
-« tout ou rien » déduit de la consigne, titre « 2.3 QCM » non pris pour une question, formules perdues refusées dès l'import, examen refusé sur un sujet en erreur.
+« tout ou rien » déduit de la consigne, titre « 2.3 QCM » non pris pour une question, formules perdues détectées (réparées par pdf_math_reader, jamais refusées), aucun refus à la création d'examen.
 
     cd cei-api-v2 && .venv-base/bin/python scripts/test_import_corrige_multi.py"""
 import os, re, sys, uuid
@@ -71,7 +71,7 @@ check("clés lues dans le corrigé : D,E / A seulement* / B,C* (l'astérisque n'
 fl = consigne_flags(enonce)
 check("consigne : « tout ou rien » et 2 points par question", fl == {'all_or_nothing': True, 'points': 2.0}, fl)
 a = analyze(ann, '')
-check("formules perdues (indices sur des lignes isolées) : erreur BLOQUANTE dès l'import", (not a['ok']) and any('formules' in i['message'] for i in a['issues'] if i['level'] == 'error'), a['issues'])
+check("formules perdues (indices sur des lignes isolées) : signalées sans bloquer (la lecture géométrique les répare)", a['ok'] and any(i.get('code') == 'formulas_lost' for i in a['issues']), a['issues'])
 
 # ── 2. Document propre : barème déterministe complet ──────────────────────────────────────────────────────────────────────────────────────────────
 PROPRE = ("Examen test\n\nPartie — 1.1 QCM\nPour chaque question, cochez les 2 affirmations vraies. Chaque question pour laquelle les 2 affirmations vraies sont cochées rapporte 2 points.\n\n"
@@ -125,13 +125,13 @@ try:
     def post(sid, **kw):
         return A.app.test_client().post('/api/online_exams', headers=H, json={'subject_id': sid, 'title': f'ZZ exam {tag}', 'start_time': Z(now + timedelta(days=3)), 'end_time': Z(now + timedelta(days=3, hours=2)), **kw})
     r = post(bad.id)
-    check("sujet sans bonne réponse lisible : examen REFUSÉ à la création (409) avec la raison", r.status_code == 409 and 'problèmes à corriger' in (r.get_json() or {}).get('error', ''), (r.status_code, str(r.get_json())[:200]))
+    j = r.get_json() or {}
+    if r.status_code in (200, 201): made['ex'].append((j.get('exam') or j).get('id'))
+    check("sujet sans bonne réponse lisible : AUCUN refus à la création (la plateforme ne bloque pas l'enseignant), l'écart est seulement signalé", r.status_code in (200, 201) and bool(j.get('subject_warnings')), (r.status_code, str(j)[:200]))
     r = post(good.id); j = r.get_json() or {}
     if r.status_code in (200, 201): made['ex'].append((j.get('exam') or j).get('id'))
     check("sujet correct : examen créé", r.status_code in (200, 201), (r.status_code, str(j)[:200]))
-    r = post(bad.id, force=True); j = r.get_json() or {}
-    if r.status_code in (200, 201): made['ex'].append((j.get('exam') or j).get('id'))
-    check("« force » reste possible (sujet volontairement sans correction automatique)", r.status_code in (200, 201), (r.status_code, str(j)[:200]))
+    check("sujet correct : aucun avertissement", not j.get('subject_warnings'), j.get('subject_warnings'))
 finally:
     s.rollback()
     for eid in made['ex']:

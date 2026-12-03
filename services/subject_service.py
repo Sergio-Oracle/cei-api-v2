@@ -320,6 +320,7 @@ class SubjectService:
         crosswords = []
         corrige_keys = []
         orig_texts = []   # texte extrait des fichiers d'épreuve (sans corrigé), pour contrôler la fidélité de la reproduction
+        math_images = {}   # lignes de formules d'un PDF qu'on n'a pas pu lire avec certitude : image fidèle (voir pdf_math_reader)
         loose_key, loose_n = {}, 0   # clés « Bonne réponse » d'énoncés sans numéros (voir subject_normalizer.loose_mcq)
         first_filename = None
         first_s3_key = None
@@ -332,7 +333,10 @@ class SubjectService:
                 if first_filename is None:
                     first_filename = filename
 
-                part = extract_text_from_file(filepath)
+                _mrep = []
+                part = extract_text_from_file(filepath, math_report=_mrep)
+                for _r in _mrep:
+                    math_images.update(_r.images)
                 if not part:
                     raise ValueError(f"Impossible d'extraire le texte du fichier « {f.filename} »")
                 if filepath.lower().endswith(('.pdf', '.docx')):
@@ -496,6 +500,25 @@ class SubjectService:
             s3_key=first_s3_key,
         )
         result['duplicates'] = duplicates
+        if math_images:
+            # Les images de lignes de formules sont rattachées au sujet : le marqueur [IMAGE:nom] du texte les affiche.
+            from s3_client import upload_subject_media
+            from models import SubjectMedia
+            _ms = get_session()
+            try:
+                for _name, _png in math_images.items():
+                    if f'[IMAGE:{_name}]' not in annotated:
+                        continue
+                    _key = upload_subject_media(f"subject_{result['id']}", 'image', _name, _png, 'image/png')
+                    if _key:
+                        _ms.add(SubjectMedia(subject_id=result['id'], media_type='image', filename=_name, s3_key=_key, uploaded_by_id=creator_id,
+                                             instructions='Ligne de formules du PDF déposé, recopiée en image : le texte de cette ligne n\'a pas pu être lu avec certitude.'))
+                _ms.commit()
+            except Exception as _mm_err:
+                _ms.rollback()
+                print(f'[SubjectService] images de formules non rattachées : {_mm_err}')
+            finally:
+                _ms.close()
         _review_thread.join(timeout=90)
         detection['lost_lines'] = _lost
         from services.subject_count import count_units, declared_total

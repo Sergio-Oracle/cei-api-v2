@@ -365,3 +365,48 @@ def install():
     from models import Subject
     event.listen(Subject, 'before_insert', _before_save)
     event.listen(Subject, 'before_update', _before_save)
+
+
+# ── Barème écrit SANS IA à partir de clés lues dans le corrigé (une ou plusieurs lettres) ───────────────────────────────────────────────────────────
+_ALL_OR_NOTHING_RE = re.compile(r'pour\s+laquelle\s+(?:les|toutes\s+les)\s+[^.]{0,80}?coch[ée]e?s?[^.]{0,40}?rapporte|si\s+et\s+seulement\s+si|(?:uniquement|seulement)\s+si\s+(?:toutes|les\s+\d+)', re.I)
+_PER_QUESTION_POINTS_RE = re.compile(r'rapporte\s+(\d+(?:[.,]\d+)?)\s+points?', re.I)
+
+
+def consigne_flags(text):
+    """Règles écrites dans la consigne : notation « tout ou rien » et points par question (« … rapporte 2 points »)."""
+    m = _PER_QUESTION_POINTS_RE.search(text or '')
+    return {'all_or_nothing': bool(_ALL_OR_NOTHING_RE.search(text or '')), 'points': float(m.group(1).replace(',', '.')) if m else None}
+
+
+def rubric_from_inline_keys(content, keys, total_points=20, flags=None):
+    """(contenu, barème) écrits depuis les clés du corrigé, sans IA : « Bonnes réponses : D), E) », « Notation : tout ou rien » si la consigne l'annonce, points de la
+    consigne (« rapporte 2 points ») sinon total réparti. Une question dont la clé est absente, ou hors de ses propositions, annule tout : ('', '') — jamais de clé devinée.
+    Les questions à clé de plusieurs lettres passent de [QCM] à [QCM_MULTI]."""
+    from routes.exams import _parse_subject_blocks_ordered
+    flags = flags or {}
+    qs = [b for b in _parse_subject_blocks_ordered(content) if b['type'] in ('qcm', 'qcm_multi')]
+    if not qs:
+        return content, ''
+    for b in qs:
+        letters = keys.get(int(b['num']))
+        have = {c['letter'] for c in (b.get('choices') or [])}
+        if not letters or not set(letters) <= have:
+            return '', ''
+    per = flags.get('points') or round(total_points / len(qs), 2)
+    per_s = str(int(per)) if float(per).is_integer() else str(per).replace(',', '.')
+    lines, out = content.split('\n'), ['=== BARÈME DE NOTATION (écrit depuis le corrigé de l\'enseignant) ===', '']
+    for b in qs:
+        n, ls = int(b['num']), keys[int(b['num'])]
+        multi = len(ls) > 1 or b['type'] == 'qcm_multi'
+        if multi:
+            for i, l in enumerate(lines):
+                if re.match(r'\s*Question\s+%d\b' % n, l) and '[QCM]' in l:
+                    lines[i] = l.replace('[QCM]', '[QCM_MULTI]')
+        out += [f"Question {n} ({per_s} pts) :", f"  • Bonne{'s' if multi else ''} réponse{'s' if multi else ''} : " + ', '.join(f"{x})" for x in ls)]
+        if multi and flags.get('all_or_nothing'):
+            out.append('  • Notation : tout ou rien')
+        out.append('')
+    total = round(per * len(qs), 2)
+    total_s = str(int(total)) if float(total).is_integer() else str(total)
+    out += ['──────────────────────────', f'TOTAL : {total_s} / {total_s} points']
+    return '\n'.join(lines), '\n'.join(out)

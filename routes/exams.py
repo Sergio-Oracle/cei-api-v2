@@ -277,6 +277,15 @@ def create_online_exam():
             session.close()
             return jsonify({'error': str(_pe), **({'tutor': True} if _tutor else {})}), 403
 
+        # Jamais d'examen sur un sujet en erreur (question non lue, bonne réponse absente du barème, formules perdues…) : c'est refusé à la CRÉATION, pas signalé la veille
+        # (examen 256, 03/12/2026). `force` reste possible pour un sujet volontairement sans correction automatique.
+        from services.subject_check import analyze as _subject_analyze_create
+        _chk_create = _subject_analyze_create(subject.content or '', subject.rubric)
+        if not _chk_create['ok'] and not data.get('force'):
+            session.close()
+            return jsonify({'error': 'Le sujet contient des problèmes à corriger avant de programmer cet examen : ' + ' | '.join(i['message'] for i in _chk_create['issues'] if i['level'] == 'error'),
+                            'needs_confirmation': True, 'field': 'subject_id', 'subject_check': _chk_create}), 409
+
         # Le frontend envoie la valeur brute du datetime-local + "Z"
         # (ex: "2026-03-30T18:05:00Z"). Dakar = UTC+0, donc la valeur
         # saisie EST déjà l'heure UTC. On parse puis on stocke naïf (sans tzinfo)

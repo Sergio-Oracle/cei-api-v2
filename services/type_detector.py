@@ -38,7 +38,11 @@ _DIRECTION_RE = re.compile(r'^\s*(?:Horizontalement|Verticalement)\s*:?\s*$', re
 _UPLOAD_CUE_RE = re.compile(r'(?:joignez|déposez|téléversez|transmettez|envoyez|rendez|uploadez)[^.\n]{0,50}(?:fichier|document|rapport|travail|projet|code|capture|schéma|tableur)', re.I)
 _UPLOAD_LINE_RE = re.compile(r'^\s*(?:Fichier|Pi[èe]ce\s+jointe|D[ée]p[ôo]t)\s*:', re.I)
 _HINT_RE = re.compile(r'\s*[☐□▢]\s*indice\s*$', re.I)
-_MULTI_RE = re.compile(r'plusieurs\s+(?:bonnes?\s+)?r[ée]ponses|toutes\s+les\s+(?:bonnes?\s+)?r[ée]ponses|une\s+ou\s+plusieurs|cochez\s+toutes', re.I)
+_MULTI_RE = re.compile(r'plusieurs\s+(?:bonnes?\s+)?r[ée]ponses|toutes\s+les\s+(?:bonnes?\s+)?r[ée]ponses|une\s+ou\s+plusieurs|cochez\s+toutes|'
+                       r'(?:cochez|s[ée]lectionnez|choisissez)\s+(?:les\s+)?(?:\d+|deux|trois|quatre)\s+(?:affirmations?|r[ée]ponses?|propositions?|cases?)', re.I)
+# « 2.3 QCM » : titre d'une partie (numéro à deux niveaux + quelques mots, sans phrase), pas la question 2 (examen 256, 03/12/2026)
+_SUBHEAD_RE = re.compile(r'^\s*\d{1,2}\.\d{1,2}\s+[^\W\d][^.?!:;]{1,38}$')
+_EXPLICIT_Q_RE = re.compile(r'^\s*Question\s+\d{1,3}\b', re.I)
 _VF_TITLE_RE = re.compile(r'vrai\s*(?:ou|/|-)\s*faux|\bV\s*/\s*F\b', re.I)
 # Lettres de a à p (16 définitions) : « 8 notions, 10 définitions (a à j) » est courant ; la limite a-f faisait perdre les lignes 7 et 8 (g, h) et les définitions i, j
 # d'un tableau d'association (sujet « Épreuve de synthèse », 16/11/2026) : elles devenaient des questions ouvertes.
@@ -210,6 +214,8 @@ def detect_and_annotate(content, crosswords=None):
     if not content or not isinstance(content, str):
         return content, report
     lines = content.split('\n')
+    if sum(1 for l in lines if _EXPLICIT_Q_RE.match(l)) >= 3:        # le document numérote ses questions « Question N » : « 2.3 QCM » est un titre de partie
+        lines = [('Partie — ' + l.strip()) if _SUBHEAD_RE.match(l) else l for l in lines]
     lines = _collapse_crossword(lines, crosswords, report)   # avant le nettoyage : il retire « Horizontalement / Verticalement »
     lines = _clean_noise(lines)
     lines = _collapse_associations(lines, report)

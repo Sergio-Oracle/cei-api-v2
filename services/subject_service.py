@@ -433,6 +433,18 @@ class SubjectService:
             first_rep = next((r for r in norm_reports if r.get('structured')), None)
             if first_rep:
                 det_rubric, det_warns = rubric_from_corrige('\n'.join(corrige_raw), first_rep)
+        if corrige_raw and not (det_rubric and not det_warns):
+            # Corrigé annoté « Réponse : D, E » à côté de chaque question : barème écrit SANS IA (clés à plusieurs lettres, tout ou rien, points de la consigne)
+            try:
+                from services.corrige_reader import read_inline_keys
+                from services.subject_normalizer import rubric_from_inline_keys, consigne_flags
+                _ik = read_inline_keys('\n'.join(corrige_raw))
+                if _ik:
+                    _ann2, _rub2 = rubric_from_inline_keys(annotated, _ik, total_points, consigne_flags('\n'.join(orig_texts)))
+                    if _rub2:
+                        annotated, det_rubric, det_warns = _ann2, _rub2, []
+            except Exception as _ik_err:
+                print(f'[SubjectService] clés du corrigé non lues : {_ik_err}')
         if det_rubric and not det_warns:
             rubric = det_rubric
             rubric_source = 'corrigé'

@@ -263,3 +263,19 @@ def rubric_from_exercise_key(content, key):
         return '', warns
     out += ['──────────────────────────', f'TOTAL : {_fmt(total)} / {_fmt(total)} points']
     return '\n'.join(out), []
+
+
+# ── Corrigé annoté « Question N … Réponse : D, E » (réponses écrites à côté de chaque question, par ex. en vert) ───────────────────────────────────
+_INLINE_KEY_RE = re.compile(r'R[ée]ponses?\s*:\s*([A-H](?:\s*(?:,|;|/|et)\s*[A-H])*)\b(?:\s+seulement)?', re.I)
+
+
+def read_inline_keys(text):
+    """{numéro de question: [lettres]} lu dans « Question N. … Réponse : D, E » (« A seulement* », « B, C* » : l'astérisque est une remarque, pas une lettre).
+    Rien n'est deviné : une question sans ligne « Réponse : » n'a pas de clé (le barème repasse alors par la lecture habituelle)."""
+    out = {}
+    for blk in re.split(r'(?m)^(?=[ \t]*Question\s+\d{1,3}\b)', text or ''):
+        m = re.match(r'[ \t]*Question\s+(\d{1,3})\b', blk)
+        k = _INLINE_KEY_RE.search(blk) if m else None
+        if k:
+            out[int(m.group(1))] = sorted({x.upper() for x in re.findall(r'[A-Ha-h]', re.sub(r'(?i)\bet\b', ',', k.group(1)))})
+    return out

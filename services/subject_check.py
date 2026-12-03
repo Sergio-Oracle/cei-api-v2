@@ -25,6 +25,13 @@ def analyze(content: str, rubric: str = None) -> dict:
 
     all_blocks = _parse_subject_blocks_ordered(content)
     blocks = [b for b in all_blocks if b.get('type') not in ('section', 'text')]
+    # Formules perdues à l'extraction d'un PDF : indices et exposants tombés sur des lignes isolées (« n », « n n »), alors que le texte contient des symboles de maths.
+    # L'énoncé vu par les étudiants serait FAUX (examen 256, 03/12/2026) : erreur bloquante, à traiter dès l'import.
+    _lone = [l for l in content.split('\n') if re.match(r'^\s*[a-z](?:\s+[a-z]){0,2}\s*$', l)]
+    if len(_lone) >= 4 and re.search(r'[∑∫√∏≤≥∈]', content):
+        issues.append({'level': 'error', 'message':
+            "Les formules de ce document n'ont pas été lues correctement (indices, exposants ou fractions perdus, lignes isolées « n ») : les énoncés seraient faux pour les étudiants. "
+            "Déposez le sujet en Word avec les équations, ou saisissez les formules en LaTeX \\( … \\) dans l'éditeur du sujet."})
     # Un exercice / une partie sans AUCUNE question lue (tableau Vrai/Faux, grille…) : l'étudiant verrait un titre vide
     # (incident du 30/10/2026, examen 142). Sections consécutives = la première est vide.
     for idx, b in enumerate(all_blocks):

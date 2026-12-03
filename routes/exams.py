@@ -6908,8 +6908,11 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
 
             content_blocks = _split_question_blocks(content_part)[:n]
             rubric_blocks = [b.strip() for b in re.split(r'\n\s*\n', rubric_part) if b.strip()][:n]
+            from services.generation_check import sanitize_block as _sanitize_block, mark_missing_data as _mark_missing_data
+            content_blocks = [_sanitize_block(type_key, b) for b in content_blocks]            # « 1. … » sous une question = puce, jamais une question de plus
             if type_key == 'numerique':
-                rubric_blocks = [_numeric_key_from_expression(b) for b in rubric_blocks]
+                # données manquantes repérées AVANT que « Calcul : … » soit remplacé par la valeur (la question sera refaite, voir generation_check)
+                rubric_blocks = [_numeric_key_from_expression(_mark_missing_data(content_blocks[i], b) if i < len(content_blocks) else b) for i, b in enumerate(rubric_blocks)]
             # Complète un barème manquant/incomplet avec le gabarit générique
             # plutôt que de perdre l'alignement position-à-position avec le
             # contenu — mieux vaut un critère générique visible et modifiable
@@ -6926,6 +6929,12 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
 
         def _defective_positions(type_key, pairs):
             return [i for i, (c_b, r_b) in enumerate(pairs) if _gen_defects(type_key, c_b, r_b)]
+
+        from services.generation_check import repeats as _gen_repeats
+
+        def _repeats_kept(type_key, content_block, pool):
+            """Vrai si la question pose la même chose qu'une question DÉJÀ retenue du même type (sujet 222 : trois « identification du mécanisme… »)."""
+            return any(q['type_key'] == type_key and _gen_repeats(type_key, content_block, q['content_block']) for q in pool)
 
         all_questions = []  # [{type_key, content_block, rubric_block, points}]
         _not_generated = []  # [(type, nombre)] questions que l'IA n'a pas su produire correctement
@@ -6979,6 +6988,9 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                     if _gen_defects(_k, c_block, r_block):
                         print(f"WARNING generate-full-exam : question {_k} défectueuse écartée ({_gen_defects(_k, c_block, r_block)})")
                         continue
+                    if _repeats_kept(_k, c_block, all_questions):
+                        print(f"WARNING generate-full-exam : question {_k} écartée : répète une question déjà retenue")
+                        continue
                     all_questions.append({'type_key': _k, 'content_block': c_block, 'rubric_block': r_block, 'points': _pts, 'defects': []})
                 _offset += len(_this_batch_pts)
 
@@ -6997,7 +7009,7 @@ Réponds UNIQUEMENT avec les {n} questions puis "BARÈME:" puis leurs critères 
                     continue
                 if not _one or _gen_defects(_k, _one[0][0], _one[0][1]):
                     continue
-                if any(_similarity(_one[0][0][:300], q['content_block'][:300]) >= DUPLICATE_THRESHOLD for q in all_questions):
+                if any(_similarity(_one[0][0][:300], q['content_block'][:300]) >= DUPLICATE_THRESHOLD for q in all_questions) or _repeats_kept(_k, _one[0][0], all_questions):
                     continue
                 _new_q = {'type_key': _k, 'content_block': _one[0][0], 'rubric_block': _one[0][1], 'points': _pts_one, 'defects': []}
                 all_questions.append(_new_q); _have.append(_new_q)

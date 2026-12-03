@@ -181,14 +181,17 @@ _W = ['mémoire vive volatile', 'chiffrement symétrique', 'pare-feu applicatif'
       'gestion des correctifs', 'dissipation thermique', 'onduleur en ligne', 'redondance des disques', 'tokenisation', 'attention multi-têtes']
 cnt = [0]
 def uniq():
+    # texte réellement distinct d'une question à l'autre (le générateur écarte deux questions du même type qui se ressemblent à plus de 50 %)
+    import random
     cnt[0] += 1
-    return f"{_W[cnt[0] % 12]} cas {cnt[0]} {_W[(cnt[0] * 5) % 12]}"
+    rnd = random.Random(cnt[0])
+    return f"{_W[cnt[0] % 12]} cas {cnt[0]} " + ' '.join(''.join(rnd.choice('abcdefghilmnoprstuv') for _ in range(rnd.randint(5, 9))) for _ in range(6))
 KEYS = {'QCM': "  • Bonne réponse : B) — x", 'VF': "  • Réponse : Vrai — x", 'TROUS': "  • Réponse : 1-A, 2-B", 'CALCULEE': "  • Formule : a*b (± 0)", 'CODE': "  • Critère : 1 pt — l'algorithme est correct, structuré et justifié", 'OUVERT': "  • Critère : 1 pt — la réponse est complète, argumentée et exacte",
         'SUBOPEN': "  • a) 0.5 pt — x ; b) 0.5 pt — y ; c) 1 pt — z", 'QCM_MULTI': "  • Bonnes réponses : A), C) — justification", 'APPARIEMENT': "  • Crédit proportionnel au nombre de paires correctes", 'ASSOCIATION': "  • Réponse : 1-B, 2-A, 3-C, 4-D", 'TRI': "  • Réponse : 1-A, 2-B, 3-A, 4-B",
         'ORDRE': "  • Ordre : C, A, D, B", 'COURT': "  • Réponses acceptées : alpha | bêta", 'NUMERIQUE': "  • Valeur : 42 (± 1)", 'CLOZE': "  • Champs : 1=encodage ; 2=embeddings ; 3=A"}
 READER = {'QCM': 'B', 'QCM_MULTI': 'A, C', 'VF': 'Vrai', 'TROUS': '1-A, 2-B', 'ASSOCIATION': '1-B, 2-A, 3-C, 4-D', 'TRI': '1-A, 2-B, 3-A, 4-B', 'ORDRE': 'C, A, D, B', 'COURT': 'alpha', 'NUMERIQUE': '42'}
 def block(mk, i):
-    t = f"Question {i} — Titre {i} ............. (1 pt) [Moyen] [{mk}]\n"
+    t = f"Question {i} — Titre {uniq()} ............. (1 pt) [Moyen] [{mk}]\n"
     if mk == 'QCM': return t + f"Que désigne {uniq()} ?\n" + ''.join(f"{c}) Choix {uniq()}\n" for c in 'ABCD')
     if mk == 'VF': return t + f"Affirmation sur {uniq()}.\nVrai / Faux\n"
     if mk == 'TROUS': return t + f"Dans {uniq()}, on applique {{1}} puis {{2}}.\nA. première étape {uniq()}\nB. seconde étape {uniq()}\nC. leurre {uniq()}\nD. autre leurre {uniq()}\n"

@@ -84,6 +84,127 @@ def _trous_quality(c: str, n_holes: int) -> list:
     return out
 
 
+# ── Nettoyage et contrôles ajoutés le 03/12/2026 (sujet « Transformers » généré en « Très Difficile », jugé « OK » par le pipeline mais défectueux) ──
+_NUMBERED_LINE_RE = re.compile(r'^(\s*)\d{1,2}\s*[.)]\s+(?=\S)')
+# Types dont l'énoncé n'a PAS de liste numérotée propre (association/tri/trous/ordre numérotent leurs éléments eux-mêmes) :
+# une ligne « 1. … » y serait lue par l'import comme une NOUVELLE question.
+_NO_NUMBERED_LIST_TYPES = ('court', 'numerique', 'cloze', 'appariement', 'vf', 'qcm', 'qcm_multi', 'open', 'subopen', 'code', 'calculee')
+
+
+def sanitize_block(type_key: str, content_block: str) -> str:
+    """Les lignes « 1. … » / « 2) … » sous le titre d'une question (hors association/tri/trous/ordre) deviennent des puces « - … » :
+    sinon le sujet les lit comme des questions 1, 2… de plus (sujet 222 : 3 vraies questions de calcul « devenues » 8 numéros)."""
+    if type_key not in _NO_NUMBERED_LIST_TYPES or not content_block:
+        return content_block
+    lines = content_block.split('\n')
+    for i in range(1, len(lines)):
+        lines[i] = _NUMBERED_LINE_RE.sub(r'\1- ', lines[i])
+        if type_key == 'cloze' and re.match(r'^\s*-\s*\d+\s+CHOIX\s*:', lines[i], re.I):        # « [AdamW] | [SGD] » : crochets du gabarit recopiés, affichés tels quels
+            lines[i] = re.sub(r'\[([^\[\]]+)\]', r'\1', lines[i])
+    return '\n'.join(lines)
+
+
+def _norm_answer(t: str) -> str:
+    t = re.sub(r'[*_`]', '', t or '').lower()
+    t = re.sub(r'[^\w]+', ' ', t, flags=re.U)
+    return re.sub(r'\s+', ' ', t).strip()
+
+
+def _body_lines(content_block: str):
+    """Lignes de l'énoncé sous le titre, sans vides ni séparateurs / en-têtes de partie."""
+    out = []
+    for l in (content_block or '').split('\n')[1:]:
+        l = l.strip()
+        if not l or set(l) <= set('═─-_=* ') or re.match(r'(?i)^partie\b', l):
+            continue
+        out.append(l)
+    return out
+
+
+def _numbers_in(text: str):
+    """Nombres écrits dans un texte français (« 30 522 », « 0,9 », « 1.5 »), en valeurs flottantes."""
+    t = re.sub(r'(?<=\d)[\u00a0\u202f ](?=\d{3}\b)', '', text or '')
+    return {float(x.replace(',', '.')) for x in re.findall(r'\d+(?:[.,]\d+)?', t)}
+
+
+_FREE_NUMBERS = {0.0, 1.0, 2.0, 100.0}      # constantes que l'énoncé n'a pas à redonner (carré, moitié, pourcentage)
+
+
+def _expr_numbers(rubric_block: str):
+    m = re.search(r'(?im)^[ \t]*(?:[•*\-]\s*)?Calcul\s*:\s*([\d\s.,+\-*/()^×·÷]+)', rubric_block or '')
+    if not m:
+        return None
+    return [float(x.replace(',', '.')) for x in re.findall(r'\d+(?:[.,]\d+)?', m.group(1))]
+
+
+_MISSING_DATA_RE = re.compile(r'(?m)^[ \t]*•\s*Données manquantes\s*:\s*(.+)$')
+
+
+def mark_missing_data(content_block: str, rubric_raw: str) -> str:
+    """Barème NUMÉRIQUE brut (avec sa ligne « Calcul : … ») : si l'expression utilise un nombre qui ne figure pas dans l'énoncé (constante
+    « à connaître », donnée oubliée), une ligne « • Données manquantes : … » est ajoutée — `defects()` la signale, la question est refaite.
+    À appeler AVANT la conversion « Calcul → Valeur » (qui supprime la ligne Calcul)."""
+    nums = _expr_numbers(rubric_raw)
+    if not nums:
+        return rubric_raw
+    unknown = sorted({x for x in nums if x not in (_numbers_in(content_block) | _FREE_NUMBERS)})
+    if not unknown:
+        return rubric_raw
+    return rubric_raw.rstrip() + "\n  • Données manquantes : " + ', '.join(f"{x:g}" for x in unknown[:4])
+
+
+def _cloze_issues(c: str, r: str) -> list:
+    out = []
+    kinds = {int(n): k.upper() for n, k in re.findall(r'(?m)^\s*-\s*(\d+)\s+(COURT|NUM|CHOIX)\b', c, re.I)}
+    m = re.search(r'Champs\s*:\s*(.+)', r, re.I)
+    if not m or not kinds:
+        return out
+    vals = {}
+    for part in re.split(r'\s*;\s*', m.group(1).strip()):
+        mm = re.match(r'(\d+)\s*=\s*(.+)$', part)
+        if mm:
+            vals[int(mm.group(1))] = mm.group(2).strip()
+    for n, k in kinds.items():
+        v = vals.get(n)
+        if v is None:
+            out.append(f"champ {n} : aucune réponse dans le barème")
+        elif k == 'NUM' and not re.match(r'^-?\d+(?:[.,]\d+)?', v):
+            out.append(f"champ {n} : déclaré numérique mais la réponse attendue n'est pas un nombre (« {v[:30]} »)")
+        elif k == 'COURT' and re.match(r'^-?\d+(?:[.,]\d+)?\s*(?:\(|$)', v):
+            out.append(f"champ {n} : déclaré en mot libre mais la réponse attendue est un nombre")
+        elif k == 'CHOIX':
+            opts = re.search(rf'(?m)^\s*-\s*{n}\s+CHOIX\s*:\s*(.+)$', c, re.I)
+            n_opts = len([o for o in re.split(r'\s*\|\s*', opts.group(1)) if o.strip()]) if opts else 0
+            if not re.match(r'^[A-H]$', v.strip().upper()) or ord(v.strip().upper()[:1]) - 64 > n_opts:
+                out.append(f"champ {n} : la lettre du barème n'est pas une option du menu")
+    return out
+
+
+def similarity_text(content_block: str) -> str:
+    """Texte comparé pour repérer deux questions qui se répètent : titre et énoncé, sans numéro, points ni marqueurs."""
+    t = re.sub(r'^\s*Question\s+\d{1,3}\s*[—\-–:.]\s*', '', content_block or '')
+    t = re.sub(r'\.{3,}|\(\s*[\d.,]+\s*pts?\s*\)|\[[^\]]{1,20}\]', ' ', t)
+    return re.sub(r'\s+', ' ', t).strip()[:400]
+
+
+# Deux questions du MÊME type dont le texte se ressemble à ce point posent la même chose (mesuré sur le sujet 222 : paires défectueuses
+# 0,54 à 0,68 sur le texte nettoyé ; un sujet écrit à la main, jamais plus de 0,34).
+REPEAT_THRESHOLD = 0.5
+
+
+# Types dont l'énoncé est un texte propre à la question. QCM / vrai-faux (énoncés courts de même forme), calculée (même gabarit, variables
+# différentes) et réponse ouverte sont exclus : sur les sujets réels de la production, 6 % de leurs paires dépassent le seuil sans être des répétitions.
+_REPEAT_TYPES = ('court', 'numerique', 'cloze', 'appariement', 'association', 'tri', 'ordre', 'trous')
+
+
+def repeats(type_key: str, content_a: str, content_b: str) -> bool:
+    if type_key not in _REPEAT_TYPES:
+        return False
+    from routes.question_bank import _similarity
+    a, b = similarity_text(content_a), similarity_text(content_b)
+    return bool(a and b) and _similarity(a, b, 0.0) >= REPEAT_THRESHOLD
+
+
 def defects(type_key: str, content_block: str, rubric_block: str) -> list:
     """Défauts certains d'une question générée (liste de phrases pour l'enseignant, vide si la question est complète)."""
     out = []
@@ -154,12 +275,23 @@ def defects(type_key: str, content_block: str, rubric_block: str) -> list:
     elif type_key == 'court':
         if not re.search(r'Réponses?\s+acceptées?\s*:\s*\S', r, re.I):
             out.append("« Réponses acceptées : … » manque dans le barème")
+        else:
+            acc = re.search(r'Réponses?\s+acceptées?\s*:\s*(.+)', r, re.I).group(1)
+            accepted = {_norm_answer(x) for x in re.split(r'\s*\|\s*', acc) if _norm_answer(x)}
+            leak = [l for l in _body_lines(c) if _norm_answer(l) in accepted]
+            if leak:
+                out.append(f"la réponse attendue est écrite sous la question (« {leak[0][:40]} ») : l'étudiant la verrait")
     elif type_key == 'numerique':
         if not re.search(r'Valeur\s*:\s*-?\d', r, re.I):
             out.append("« Valeur : … » manque dans le barème")
+        mm = _MISSING_DATA_RE.search(r)
+        if mm:
+            out.append("le calcul du barème utilise des nombres absents de l'énoncé (" + mm.group(1).strip() + ") : "
+                       "l'étudiant ne peut pas retrouver la valeur attendue")
     elif type_key == 'cloze':
         if not re.search(r'Champs\s*:\s*\d\s*=', r, re.I):
             out.append("« Champs : 1=… » manque dans le barème")
+        out.extend(_cloze_issues(c, r))
     elif type_key == 'calculee':
         if not re.search(r'Formule\s*:\s*\S', r, re.I) or not re.search(r'Variables\s*:\s*\S', c, re.I):
             out.append("la formule ou la ligne « Variables : … » manque")

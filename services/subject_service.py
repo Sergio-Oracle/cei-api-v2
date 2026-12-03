@@ -320,6 +320,7 @@ class SubjectService:
         crosswords = []
         corrige_keys = []
         orig_texts = []   # texte extrait des fichiers d'épreuve (sans corrigé), pour contrôler la fidélité de la reproduction
+        scanned_texts = []   # textes de PDF scannés (lus par OCR) : formules non fiables
         math_images = {}   # lignes de formules d'un PDF qu'on n'a pas pu lire avec certitude : image fidèle (voir pdf_math_reader)
         loose_key, loose_n = {}, 0   # clés « Bonne réponse » d'énoncés sans numéros (voir subject_normalizer.loose_mcq)
         first_filename = None
@@ -337,6 +338,8 @@ class SubjectService:
                 part = extract_text_from_file(filepath, math_report=_mrep)
                 for _r in _mrep:
                     math_images.update(_r.images)
+                    if getattr(_r, 'ocr', False) and part:
+                        scanned_texts.append(part)
                 if not part:
                     raise ValueError(f"Impossible d'extraire le texte du fichier « {f.filename} »")
                 if filepath.lower().endswith(('.pdf', '.docx')):
@@ -546,6 +549,12 @@ class SubjectService:
         for _n, _a, _b in _key_fixes:
             detection['warnings'].append(f"Question {_n} : la bonne réponse du barème ({_a}) ne correspondait pas à celle écrite dans votre document ({_b}) : "
                                          "elle a été alignée sur votre document.")
+        from services.pdf_math_reader import looks_mathematical as _is_math
+        if any(_is_math(t) for t in scanned_texts):
+            detection['warnings'].append(
+                "Ce PDF est un scan : son texte a été lu par reconnaissance de caractères et les formules (indices, exposants, fractions, sommes) "
+                "peuvent être fausses. Vérifiez chaque formule dans l'aperçu, ou déposez le PDF d'origine (non scanné) ou le fichier Word : "
+                "les formules y sont lues exactement.")
         # Contrôle complet du sujet enregistré (mêmes règles que l'activation de l'examen) : le défaut est vu dès le dépôt
         try:
             from services.subject_check import analyze as _analyze

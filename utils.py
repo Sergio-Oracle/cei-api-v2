@@ -362,6 +362,9 @@ def extract_text_from_pdf(filepath, math_report=None):
     text = _ocr_pdf(filepath)
     if text and not _is_garbled(text):
         print(f"OCR OK — {len(text)} caractères")
+        if math_report is not None:
+            from services.pdf_math_reader import Report as _Rep
+            math_report.append(_Rep(ocr=True))      # l'import prévient l'enseignant : formules d'un scan non fiables
         return text
 
     print("Impossible d'extraire le texte de ce PDF (police non-Unicode, tesseract requis)")

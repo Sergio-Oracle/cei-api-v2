@@ -159,5 +159,25 @@ chk("page sans police mathématique : lecteur non utilisé", not M.page_has_math
 p = Page(); x = p.ch('α', 100, 300, 12, SYM); x = p.ch('n', x, 300, 12, ITA); x = p.ch('∑︁', x, 300, 10, EXT)
 chk("page avec symboles et polices mathématiques : lecteur utilisé", M.page_has_math(p))
 
+# ── 5. PDF scanné : texte lu par OCR → les formules ne sont pas fiables, l'enseignant est prévenu (jamais bloqué) ───────────────────────────────────
+print('\n== PDF scanné ==')
+chk("texte de maths reconnu comme tel", M.looks_mathematical("Soit f(x) = x^2\nSoit la suite u_n\nLa série converge"))
+chk("texte de droit : pas d'avertissement de formules", not M.looks_mathematical("Le droit civil est une branche.\nArticle 1\nArticle 2"))
+import shutil, subprocess, tempfile
+if os.path.exists(pdf) and shutil.which('pdftoppm') and shutil.which('tesseract'):
+    from PIL import Image
+    d = tempfile.mkdtemp()
+    subprocess.run(['pdftoppm', '-r', '120', '-f', '1', '-l', '1', '-png', pdf, d + '/pg'], check=True, capture_output=True)
+    png = [f for f in os.listdir(d) if f.endswith('.png')][0]
+    Image.open(os.path.join(d, png)).convert('RGB').save(d + '/scan.pdf', resolution=120)
+    import utils
+    rep = []
+    txt = utils.extract_text_from_pdf(d + '/scan.pdf', math_report=rep)
+    chk("PDF sans couche texte : lu par OCR, signalé (Report.ocr)", bool(txt) and any(r.ocr for r in rep), rep)
+    chk("… et le texte lu parle bien de maths (avertissement déclenché à l'import)", M.looks_mathematical(txt or ''))
+    shutil.rmtree(d, ignore_errors=True)
+else:
+    print('  (scan : pdftoppm/tesseract/PDF réel absents, section ignorée)')
+
 print(f"\n{sum(RES)}/{len(RES)} vérifications réussies")
 sys.exit(0 if all(RES) else 1)

@@ -73,6 +73,7 @@ class Report:
     uncertain: list = field(default_factory=list)        # [(page, [texte des caractères non consommés])]
     structures: dict = field(default_factory=dict)       # fractions / racines / sommes reconnues
     images: dict = field(default_factory=dict)           # {nom de fichier: PNG} des lignes qu'on n'a pas pu lire avec certitude (repli : image fidèle)
+    ocr: bool = False                                    # PDF scanné : texte lu par OCR (les formules n'y sont PAS fiables)
 
     @property
     def ok(self) -> bool:
@@ -586,3 +587,11 @@ def read_pdf(path: str, plain_page=None):
             else:
                 pages.append((plain_page(page) if plain_page else page.extract_text()) or '')
     return '\n'.join(p for p in pages if p).strip(), rep
+
+
+_MATH_CUE_RE = re.compile(r'[=∑∫√≤≥∈Σπ^]|\b(?:lim|série|suite|intégrale|dérivée|fonction|converge|diverge|matrice|vecteur|polynôme|équation)\b', re.I)
+
+
+def looks_mathematical(text: str) -> bool:
+    """Texte (lu par OCR) qui parle de maths : au moins 3 lignes avec symbole ou vocabulaire mathématique."""
+    return sum(1 for l in (text or '').split('\n') if _MATH_CUE_RE.search(l)) >= 3

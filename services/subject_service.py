@@ -444,6 +444,8 @@ class SubjectService:
                 system_prompt, _ = _build_rubric_prompt(question_types, total_points, annotated, bool(corrige_text))
                 user_msg = annotated + (f"\n\n=== CORRIGÉ OFFICIEL (réponses à recopier) ===\n{corrige_text}" if corrige_text else '')
                 rubric = _call_ai(system_prompt, user_msg, temperature=0.1)
+                from text_clean import strip_markdown as _strip_md_rubric
+                rubric = _strip_md_rubric(rubric)          # jamais de **gras** dans un barème : le correcteur automatique ne lirait plus les clés
             except Exception as ai_err:
                 print(f'[SubjectService] AI unavailable for rubric: {ai_err}')
 

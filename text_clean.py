@@ -104,3 +104,12 @@ def sanitize_ai_result(text, excluded=()):
     if dropped or cleaned:
         print(f"[retour IA] blocs supprimés (questions déjà notées) : {dropped} ; blocs nettoyés (raisonnement) : {cleaned}")
     return ''.join(out)
+
+
+def strip_markdown(t):
+    """Jamais de symboles Markdown (**gras**, *italique*, `code`, titres #) dans un barème ou un sujet : l'étudiant ou l'enseignant les verrait tels quels
+    et le lecteur de clés ne reconnaissait plus « Bonnes réponses : **D), E)** » (sujet 211, 03/12/2026 : « aucune bonne réponse dans le barème » pour 9 questions)."""
+    t = re.sub(r'\*\*(.+?)\*\*', r'\1', t or '')
+    t = re.sub(r'(^|[^*\w])\*(?!\s)([^*\n]+?)\*(?![*\w])', r'\1\2', t)
+    t = re.sub(r'`([^`\n]+)`', r'\1', t)
+    return re.sub(r'(?m)^[ \t]*#{1,6}[ \t]+', '', t)

@@ -9,6 +9,7 @@ PRÉVIENT les humains au lieu de laisser un problème silencieux :
     (la correction automatique échoue : fournisseur d'IA en panne, barème...)
   - tentatives restées « en cours » bien après l'échéance
   - examen prévu dans les 24 h (ou déjà en cours) sans aucun surveillant
+  - examen prévu dans les 72 h dont le SUJET comporte des erreurs (question non lue, bonne réponse absente du barème…)
 
 Chaque anomalie n'est signalée qu'une fois par 24 h (verrou Redis), aux
 administrateurs et à l'enseignant créateur de l'examen.
@@ -71,6 +72,28 @@ def collect_anomalies(session) -> list:
             out.append({'key': f'noproctor:{ex.id}', 'exam_id': ex.id, 'creator_id': ex.created_by_id,
                         'title': 'Examen sans surveillant',
                         'message': f"« {ex.title} » n'a aucun surveillant affecté. Rattachez le groupe de surveillants à l'EC ou ajoutez-en un."})
+
+    # 4. sujet d'un examen prévu dans les 72 h qui comporte des ERREURS (question non lue, bonne réponse absente du barème…) : le contrôle de l'aperçu, fait d'office.
+    #    Constat du 03/12/2026 : le sujet de l'examen 256 (samedi) n'avait aucune clé lisible depuis le 19/11 ; seul un aperçu ouvert par hasard l'a montré.
+    try:
+        from models import Subject
+        from services.subject_check import analyze
+        upcoming = (session.query(OnlineExam)
+                    .filter(OnlineExam.status.in_([ExamStatus.SCHEDULED, ExamStatus.ACTIVE]),
+                            OnlineExam.start_time < now + timedelta(hours=72),
+                            OnlineExam.end_time > now).all())
+        for ex in upcoming:
+            subj = session.get(Subject, ex.subject_id) if ex.subject_id else None
+            if not subj:
+                continue
+            errs = [i['message'] for i in analyze(subj.content or '', subj.rubric or '')['issues'] if i['level'] == 'error']
+            if errs:
+                out.append({'key': f'subject:{ex.id}', 'exam_id': ex.id, 'creator_id': ex.created_by_id,
+                            'title': 'Sujet à corriger avant l’examen',
+                            'message': f"Le sujet de « {ex.title} » comporte {len(errs)} problème(s) à corriger avant l'examen (par ex. : {errs[0][:160]}). "
+                                       "Ouvrez l'aperçu de l'examen puis « Modifier le sujet »."})
+    except Exception as exc:
+        print(f"[santé examens] contrôle des sujets impossible : {exc}")
     return out
 
 

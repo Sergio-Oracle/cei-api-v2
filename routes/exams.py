@@ -2493,6 +2493,7 @@ _RUBRIC_Q_BLOCK_RE = re.compile(
 # Lettres A à L (un QCM peut avoir plus de six propositions) ; une lettre doit être seule : « Bonne réponse : Cette phrase… » n'est pas la réponse C.
 _RUBRIC_QCM_ANSWER_RE = re.compile(r'[Bb]onnes?\s+r[ée]ponses?\s*:\s*(\(?[A-La-l]\)?(?![A-Za-zÀ-ÿ])(?:\s*[,;]\s*\(?[A-La-l]\)?(?![A-Za-zÀ-ÿ]))*)')
 _RUBRIC_VF_ANSWER_RE  = re.compile(r'R[ée]ponse\s*:\s*(Vrai|Faux)', re.I)
+_RUBRIC_ALL_OR_NOTHING_RE = re.compile(r'Notation\s*:\s*tout[\s\-]*ou[\s\-]*rien', re.I)
 _Q_POINTS_RE          = re.compile(r'Question\s+(\d{1,3})\s*(?:[—\-–:.][^\n]*?)?\(\s*(\d+(?:[.,]\d+)?)\s*pts?\s*\)')
 
 
@@ -2504,6 +2505,8 @@ def _extract_correct_answers(rubric: str) -> dict:
     qtype_multichoice/truefalse, plutôt que de renvoyer à l'IA une réponse
     pourtant déjà mécaniquement vérifiable."""
     result = {}
+    from text_clean import strip_markdown as _strip_md
+    rubric = _strip_md(rubric or '')           # « Bonnes réponses : **D), E)** » n'était pas lu : aucune note automatique (sujet 211, 03/12/2026)
     for m in _RUBRIC_Q_BLOCK_RE.finditer(rubric or ''):
         num, block = m.group(1), m.group(0)
         am = _RUBRIC_QCM_ANSWER_RE.search(block)
@@ -2511,6 +2514,8 @@ def _extract_correct_answers(rubric: str) -> dict:
             letters = {l.upper() for l in re.findall(r'[A-La-l]', am.group(1))}
             if letters:
                 result[num] = {'type': 'qcm', 'letters': letters}
+                if _RUBRIC_ALL_OR_NOTHING_RE.search(block):        # « Notation : tout ou rien » : les points seulement si exactement les bonnes cases sont cochées
+                    result[num]['all_or_nothing'] = True
                 continue
         vm = _RUBRIC_VF_ANSWER_RE.search(block)
         if vm:
@@ -2655,7 +2660,10 @@ def _deterministic_grade(content: str, rubric: str, answers_data, seed=None, cod
             given_set = {l.strip().upper() for l in raw.split(',') if l.strip()}
             n_right = len(given_set & correct_set)
             n_wrong = len(given_set - correct_set)
-            fraction = max(0.0, (n_right - n_wrong) / len(correct_set))
+            if key.get('all_or_nothing'):
+                fraction = 1.0 if given_set == correct_set else 0.0       # règle annoncée dans le sujet : « 2 points si les 2 vraies sont cochées », sinon 0
+            else:
+                fraction = max(0.0, (n_right - n_wrong) / len(correct_set))
             earned = round(pts * fraction, 2)
             score += earned; max_score += pts; graded_nums.add(num)
             if given_set == correct_set:

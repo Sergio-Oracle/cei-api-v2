@@ -357,7 +357,16 @@ def extract_text_from_pdf(filepath, math_report=None):
     except Exception as e:
         print(f"Erreur PDF pypdf: {e}")
 
-    # 3. OCR tesseract (pour PDFs avec polices non-Unicode)
+    # 3a. Scan avec formules (import d'un sujet : `math_report` fourni) : zones douteuses gardées en IMAGE fidèle, jamais une formule devinée
+    if math_report is not None:
+        from services.scan_math_reader import read_scanned_pdf
+        res = read_scanned_pdf(filepath)
+        if res and res[0].strip():
+            print(f"Scan avec formules : {len(res[1].images)} zone(s) gardée(s) en image fidèle")
+            math_report.append(res[1])
+            return res[0]
+
+    # 3b. OCR tesseract (pour PDFs avec polices non-Unicode)
     print("Tentative OCR tesseract...")
     text = _ocr_pdf(filepath)
     if text and not _is_garbled(text):

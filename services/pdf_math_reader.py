@@ -74,6 +74,8 @@ class Report:
     structures: dict = field(default_factory=dict)       # fractions / racines / sommes reconnues
     images: dict = field(default_factory=dict)           # {nom de fichier: PNG} des lignes qu'on n'a pas pu lire avec certitude (repli : image fidèle)
     ocr: bool = False                                    # PDF scanné : texte lu par OCR (les formules n'y sont PAS fiables)
+    scan_images: bool = False                            # PDF scanné lu par services/scan_math_reader : les zones douteuses sont des images fidèles du scan
+    scan_notes: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:

@@ -173,8 +173,8 @@ if os.path.exists(pdf) and shutil.which('pdftoppm') and shutil.which('tesseract'
     import utils
     rep = []
     txt = utils.extract_text_from_pdf(d + '/scan.pdf', math_report=rep)
-    chk("PDF sans couche texte : lu par OCR, signalé (Report.ocr)", bool(txt) and any(r.ocr for r in rep), rep)
-    chk("… et le texte lu parle bien de maths (avertissement déclenché à l'import)", M.looks_mathematical(txt or ''))
+    chk("PDF sans couche texte : lu par OCR, signalé (Report.ocr ou zones en image fidèle)", bool(txt) and any(r.ocr or r.scan_images for r in rep), rep)
+    chk("… les formules sont gardées en image fidèle : aucun texte de formule abîmé (voir test_scan_math_reader)", "(voir l'image)" in (txt or '') and not re.search(r'Yu|€', txt or ''))
     shutil.rmtree(d, ignore_errors=True)
 else:
     print('  (scan : pdftoppm/tesseract/PDF réel absents, section ignorée)')

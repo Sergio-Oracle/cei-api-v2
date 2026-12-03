@@ -90,7 +90,7 @@ def grading_report(content: str, rubric: str) -> dict:
                                 add('error', num, f"le barème attend {L}) « {written[:60]} » mais la proposition {L} du sujet est maintenant « {now[:60]} » ; "
                                                   f"ce texte est devenu la proposition {moved}.")
         elif kind == 'auto':
-            if not key:
+            if not key and marker != 'APPARIEMENT':     # l'appariement est noté d'après les paires écrites dans l'énoncé : pas de clé à chercher dans le barème
                 row['status'] = 'warn'; add('warn', num, "pas de réponse attendue lisible dans le barème : elle sera corrigée par l'IA.")
         else:   # question rédigée : corrigée par l'IA d'après les critères du barème
             if num not in blocks:

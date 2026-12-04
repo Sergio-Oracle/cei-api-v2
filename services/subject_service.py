@@ -321,7 +321,8 @@ class SubjectService:
         corrige_keys = []
         orig_texts = []   # texte extrait des fichiers d'épreuve (sans corrigé), pour contrôler la fidélité de la reproduction
         scanned_texts = []   # textes de PDF scannés (lus par OCR) : formules non fiables
-        scan_reports = []    # PDF scannés lus par services/scan_math_reader (zones de formules gardées en image fidèle)
+        scan_consignes = []  # consigne d'un scan (barème seulement)
+        zone_texts = {}      # PDF scannés (services/scan_math_reader) : texte lu par OCR de chaque zone-image — donnée INTERNE, jamais affichée
         math_images = {}   # lignes de formules d'un PDF qu'on n'a pas pu lire avec certitude : image fidèle (voir pdf_math_reader)
         loose_key, loose_n = {}, 0   # clés « Bonne réponse » d'énoncés sans numéros (voir subject_normalizer.loose_mcq)
         first_filename = None
@@ -341,8 +342,9 @@ class SubjectService:
                     math_images.update(_r.images)
                     if getattr(_r, 'ocr', False) and part:
                         scanned_texts.append(part)
-                    if getattr(_r, 'scan_images', False):
-                        scan_reports.append(_r)
+                    zone_texts.update(getattr(_r, 'zone_text', {}) or {})
+                    if getattr(_r, 'consigne_text', ''):
+                        scan_consignes.append(_r.consigne_text)
                 if not part:
                     raise ValueError(f"Impossible d'extraire le texte du fichier « {f.filename} »")
                 if filepath.lower().endswith(('.pdf', '.docx')):
@@ -450,7 +452,7 @@ class SubjectService:
                 from services.subject_normalizer import rubric_from_inline_keys, consigne_flags
                 _ik = read_inline_keys('\n'.join(corrige_raw))
                 if _ik:
-                    _ann2, _rub2 = rubric_from_inline_keys(annotated, _ik, total_points, consigne_flags('\n'.join(orig_texts)))
+                    _ann2, _rub2 = rubric_from_inline_keys(annotated, _ik, total_points, consigne_flags('\n'.join(orig_texts + scan_consignes)))
                     if _rub2:
                         annotated, det_rubric, det_warns = _ann2, _rub2, []
             except Exception as _ik_err:
@@ -518,7 +520,8 @@ class SubjectService:
                     _key = upload_subject_media(f"subject_{result['id']}", 'image', _name, _png, 'image/png')
                     if _key:
                         _ms.add(SubjectMedia(subject_id=result['id'], media_type='image', filename=_name, s3_key=_key, uploaded_by_id=creator_id,
-                                             instructions='Zone du PDF déposé gardée en image fidèle : le texte de cette zone n\'a pas pu être lu avec certitude (formules).'))
+                                             instructions='Zone du PDF déposé gardée en image fidèle (rien n\'est recopié par reconnaissance de caractères).',
+                                             ai_analysis=('Texte lu par OCR (indicatif, jamais affiché à l\'étudiant) : ' + zone_texts[_name])[:4000] if zone_texts.get(_name) else None))
                 _ms.commit()
             except Exception as _mm_err:
                 _ms.rollback()
@@ -552,14 +555,6 @@ class SubjectService:
         for _n, _a, _b in _key_fixes:
             detection['warnings'].append(f"Question {_n} : la bonne réponse du barème ({_a}) ne correspondait pas à celle écrite dans votre document ({_b}) : "
                                          "elle a été alignée sur votre document.")
-        for _sr in scan_reports:
-            detection['warnings'].append(
-                "Ce PDF est un scan : les questions avec formules sont conservées en IMAGE fidèle du scan (rien n'est deviné) et la réponse notée dans la marge "
-                "est effacée des images ; le texte courant est lu par reconnaissance de caractères. Relisez l'aperçu.")
-            for _pg, _notes in _sr.uncertain:
-                for _n in _notes:
-                    detection['warnings'].append("Scan : " + _n + " — à vérifier dans l'aperçu.")
-            break
         from services.pdf_math_reader import looks_mathematical as _is_math
         if any(_is_math(t) for t in scanned_texts):
             detection['warnings'].append(

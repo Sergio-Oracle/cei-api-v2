@@ -240,7 +240,7 @@ def detect_and_annotate(content, crosswords=None):
         elif len(choices) >= 3 and _ORDER_RE.search(consigne + ' ' + text_all):
             want = 'ORDRE'                                      # « remettez dans l'ordre » (ordering)
         elif len(choices) >= 2:
-            want = 'QCM_MULTI' if _MULTI_RE.search(consigne + ' ' + text_all) else 'QCM'
+            want = 'QCM_MULTI' if (cur == 'QCM_MULTI' or _MULTI_RE.search(consigne + ' ' + text_all)) else 'QCM'      # un [QCM_MULTI] écrit est respecté (scan : l'énoncé est une image)
         elif any(_BANK_RE.match(b) for b in body) and _GAP_RE.search(text_all):
             want = 'TROUS'                                      # trous + « Mots : a, b, c » (banque de mots)
         elif any(_CATS_LINE_RE.match(b) for b in body) and sum(1 for b in body if _BULLET_RE.match(b)) >= 2:

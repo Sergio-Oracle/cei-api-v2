@@ -76,6 +76,8 @@ class Report:
     ocr: bool = False                                    # PDF scanné : texte lu par OCR (les formules n'y sont PAS fiables)
     scan_images: bool = False                            # PDF scanné lu par services/scan_math_reader : les zones douteuses sont des images fidèles du scan
     scan_notes: dict = field(default_factory=dict)
+    consigne_text: str = ''                              # scan : consigne du préambule (points par question, « tout ou rien »), lue par OCR et confirmée par 2 lectures sur 3 — pour le barème seulement, jamais affichée
+    zone_text: dict = field(default_factory=dict)        # {nom d'image: texte lu par OCR de la zone} — donnée INTERNE, jamais affichée à l'étudiant
 
     @property
     def ok(self) -> bool:

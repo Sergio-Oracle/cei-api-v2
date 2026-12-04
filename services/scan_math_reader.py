@@ -28,6 +28,24 @@ _LABEL_RE = re.compile(r'^\s*([A-H])(?:[.)]|\s|$)')
 _KEY_START = re.compile(r'^R[ée]ponses?\s*:?', re.I)
 
 
+def _deskew(png_path):
+    """Redresse la page (scan légèrement tourné) : angle qui rend les lignes de texte les plus nettes (profil horizontal de l'encre), ±2°.
+    Réécrit le fichier si l'angle est ≥ 0,15° ; renvoie l'angle appliqué."""
+    import numpy as np
+    from PIL import Image
+    im = Image.open(png_path).convert('L')
+    small = im.resize((im.width // 3, im.height // 3))
+    best, best_a = -1.0, 0.0
+    for a in np.arange(-2.0, 2.01, 0.1):
+        r = small.rotate(float(a), resample=Image.BILINEAR, fillcolor=255)
+        v = (np.asarray(r) < 140).sum(axis=1).astype(float).var()
+        if v > best:
+            best, best_a = v, float(a)
+    if abs(best_a) >= 0.15:
+        Image.open(png_path).convert('RGB').rotate(best_a, resample=Image.BICUBIC, fillcolor=(255, 255, 255)).save(png_path)
+    return best_a
+
+
 def _tsv_lines(tsv_path):
     """Lignes d'une page : {words: [(texte, conf, x, y, w, h)], top, bot, left, right, text}."""
     rows = list(csv.DictReader(open(tsv_path, encoding='utf-8', errors='replace'), delimiter='\t', quoting=csv.QUOTE_NONE))
@@ -208,8 +226,124 @@ def _split_inline_key(lines):
     return out, ann
 
 
+def _ocr_text(pil_img, env, scale, psm):
+    from PIL import Image, ImageOps
+    im = pil_img.convert('L').resize((int(pil_img.width * scale), int(pil_img.height * scale)), Image.LANCZOS)
+    with tempfile.TemporaryDirectory() as tmp:
+        p = os.path.join(tmp, 'c.png'); ImageOps.expand(im, border=20, fill=255).save(p)
+        r = subprocess.run(['tesseract', p, '-', '-l', 'fra+eng', '--psm', str(psm)], capture_output=True, text=True, timeout=60, env=env)
+    return re.sub(r'\s+', ' ', r.stdout or '').strip()
+
+
+def _read_consigne(png_bytes, first_read, env):
+    """Règles de la consigne qui pilotent le BARÈME (points par question, notation « tout ou rien ») : lues sur l'image du préambule par trois lectures
+    différentes et retenues seulement si au moins deux donnent exactement les mêmes règles. Sinon : rien (valeurs par défaut), jamais une règle devinée.
+    Ce texte ne sert qu'au barème : il n'est jamais affiché."""
+    from PIL import Image
+    from services.subject_normalizer import consigne_flags
+    im = Image.open(io.BytesIO(png_bytes))
+    reads = [first_read, _ocr_text(im, env, 1.5, 4), _ocr_text(im, env, 2.5, 6)]
+    flags = [consigne_flags(t) for t in reads]
+    for i, f in enumerate(flags):
+        if sum(1 for g in flags if g == f) >= 2:
+            return reads[i]
+    return ''
+
+
+def _ink(im, col):
+    """Tableau booléen « il y a de l'encre » (annexe colorée exclue)."""
+    import numpy as np
+    a = np.asarray(im.convert('RGB'), dtype=np.int16)
+    dark = a.mean(axis=2) < 150
+    from PIL import Image, ImageFilter
+    dark = np.asarray(Image.fromarray((dark * 255).astype('uint8')).filter(ImageFilter.MedianFilter(3))) > 0       # poussières de scanner / bruit isolé
+    if col:
+        strict, halo = _annot_mask_np(im, col)
+        dark &= ~(strict | halo)
+    return dark
+
+
+def _label_column(per_page):
+    """Abscisse (pixels) de la colonne des lettres A. B. C.… : valeur la plus fréquente du bord gauche des mots « A. » lus au début d'une ligne."""
+    xs = []
+    for ls in per_page:
+        for l in ls:
+            w = l['words'][0] if l['words'] else None
+            if w and re.fullmatch(r'[A-H][.)]?', w[0]) and w[1] >= 40 and (len(l['words']) > 1 or w[0].endswith('.')):
+                xs.append(w[2])
+    if len(xs) < 3:
+        return None
+    return Counter(round(x / 12) for x in xs).most_common(1)[0][0] * 12
+
+
+def _option_letters(im, col, xcol, top, bot, left_margin, env, offset=0, bot_is_region_end=True):
+    """Lettres des propositions d'une zone, lues sur la GÉOMÉTRIE de la page : une proposition = un bloc d'encre dans la colonne des lettres (xcol),
+    sans encre à sa gauche (l'énoncé, lui, commence au bord gauche). Chaque lettre est lue isolément, avec plusieurs réglages, et retenue
+    seulement si deux lectures concordent. Renvoie la liste des lettres (['A', 'B', …]) ou None si la géométrie ne donne rien de net."""
+    import numpy as np
+    from PIL import Image, ImageOps
+    if xcol is None:
+        return None
+    ink = _ink(im, col)
+    y0, y1 = max(0, int(top)), min(ink.shape[0], int(bot))
+    strip = ink[y0:y1, max(0, xcol - 22):xcol + 34]
+    left = ink[y0:y1, left_margin + 60:max(left_margin + 61, xcol - 22)]
+    rows = strip.any(axis=1) & ~left.any(axis=1)                     # ligne de proposition : encre dans la colonne, rien à gauche
+    groups, start = [], None
+    for y, v in enumerate(rows):
+        if v and start is None:
+            start = y
+        if not v and start is not None:
+            groups.append([start, y]); start = None
+    if start is not None:
+        groups.append([start, len(rows)])
+    merged = []
+    for g in groups:                                                 # un « A. » peut être coupé en deux blocs (lettre, point) ; un trait de fraction aussi
+        if merged and g[0] - merged[-1][1] < 9:
+            merged[-1][1] = g[1]
+        else:
+            merged.append(g)
+    # une lettre « A. » tient dans la colonne et est suivie d'un blanc ; un mot de l'énoncé (2e ligne indentée) déborde de la colonne
+    labels = [g for g in merged if 14 <= (g[1] - g[0]) <= 70 and strip[g[0]:g[1]].sum() > 25 and not strip[g[0]:g[1], -3:].any()]
+    if not labels:
+        return None
+    letters = []
+    for g in labels:
+        crop = Image.fromarray(np.where(strip[g[0]:g[1]], 0, 255).astype('uint8'), 'L')
+        reads = []
+        for sc, ps in ((2, 8), (3, 8), (3, 10), (4, 7)):
+            c = ImageOps.expand(crop.resize((crop.width * sc, crop.height * sc), Image.LANCZOS), border=25, fill=255)
+            with tempfile.TemporaryDirectory() as tmp:
+                pth = os.path.join(tmp, 'l.png'); c.save(pth)
+                r = subprocess.run(['tesseract', pth, '-', '--psm', str(ps), '-c', 'tessedit_char_whitelist=ABCDEFGH.'], capture_output=True, text=True, timeout=30, env=env)
+            m = re.search(r'[A-H]', r.stdout or '')
+            if m:
+                reads.append(m.group(0))
+        best = Counter(reads).most_common(1)
+        letters.append(best[0][0] if best and best[0][1] >= 2 else '?')
+    n = len(letters)
+    if n < 2 and not offset:                                         # un QCM n'a jamais une seule proposition : mesure rejetée
+        return None
+    gaps = [b[0] - a[0] for a, b in zip(labels, labels[1:])]
+    if gaps and bot_is_region_end:                                   # de l'encre bien en dessous de la dernière lettre = d'autres propositions n'ont pas été vues
+        h = float(np.median(gaps))
+        tail = ink[y0 + int(labels[-1][1] + 1.2 * h):y1, :]
+        if ((tail.sum(axis=1) >= 8).sum()) > 12:                      # une vraie ligne d'encre (≥ 8 points) sur plus de 12 lignes ; de simples poussières ne comptent pas
+            return None
+    expect = [chr(65 + offset + i) for i in range(n)]                 # suite d'une question sur la page suivante : les lettres continuent (offset)
+    if letters == expect:
+        return letters                                               # lettres lues, consécutives : certain
+    if '?' in letters and all(l in ('?', e) for l, e in zip(letters, expect)) and (n >= 2 or offset):
+        return expect                                                # lettres illisibles mais jamais contradictoires : la suite A, B, C… est la seule possible
+    return None
+
+
 def read_scanned_pdf(path, dpi=200):
-    """(texte, Report) d'un PDF scanné qui contient des formules ; None si le scan n'en contient pas, si l'OCR est impossible ou si rien n'est lu."""
+    """(texte, Report) d'un PDF scanné dont on reconnaît les questions ; None sinon (l'OCR habituel s'applique alors, inchangé).
+
+    AUCUN texte issu de l'OCR n'est jamais affiché : chaque question (et le préambule) est l'IMAGE fidèle du scan, donc exacte ; seuls le numéro de la
+    question, ses lettres A. B. C.… (lues sur la géométrie) et la réponse de la marge (lue à part, par accord de plusieurs lectures) sont écrits.
+    Le texte lu par OCR de chaque zone est conservé à part (`Report.zone_text`) : donnée interne (recherche, analyse), jamais montrée à l'étudiant."""
     try:
         if subprocess.run(['which', 'tesseract'], capture_output=True).returncode != 0:
             return None
@@ -220,6 +354,8 @@ def read_scanned_pdf(path, dpi=200):
             if r.returncode != 0 or not pngs:
                 return None
             env = {**os.environ, 'OMP_THREAD_LIMIT': '1'}
+            for png in pngs:                                            # un scan légèrement tourné fausse les colonnes et la lecture : redressé d'abord
+                _deskew(png)
 
             def ocr(png):
                 out = png[:-4]
@@ -228,35 +364,35 @@ def read_scanned_pdf(path, dpi=200):
 
             with ThreadPoolExecutor(max_workers=min(4, len(pngs))) as ex:
                 per_page = list(ex.map(ocr, pngs))
-            if not any(_page_is_math(ls) for ls in per_page if ls):
+            per_page = [[l for l in ls if not (re.fullmatch(r'\d{1,3}', l['text']) and l['top'] > 0.9 * Image.open(png).height)] for ls, png in zip(per_page, pngs)]
+            heads_by_page = [_headers(ls) if ls else [] for ls in per_page]
+            if sum(len(h) for h in heads_by_page) < 2:                    # pas de questions reconnues : l'OCR habituel s'applique
                 return None
             col = _learn_annotation_colour(per_page, pngs)
+            xcol = _label_column(per_page)
+            margin = min((per_page[pi][hs[0]]['left'] for pi, hs in enumerate(heads_by_page) if hs), default=0)
             rep = Report(ocr=False)
-            notes = {'key_unreadable': [], 'options_unsure': [], 'bad': 0}
-            items = []                                                  # ('text', ligne) | ('q', {num, parts, key_words, key_line})
-            for pno, (png, ls) in enumerate(zip(pngs, per_page), 1):
+            rep.scan_images = True
+            notes = {'key_unreadable': [], 'options_unsure': []}
+            items = []                                                  # ('text', ligne) | ('q', {num, parts})
+            for pno, (png, ls, heads) in enumerate(zip(pngs, per_page, heads_by_page), 1):
                 if not ls:
                     continue
                 im = Image.open(png).convert('RGB')
-                ls = [l for l in ls if not (re.fullmatch(r'\d{1,3}', l['text']) and l['top'] > 0.9 * im.height)]       # pied de page
-                if not _page_is_math(ls):
-                    items += [('text', l['text']) for l in ls]
-                    continue
-                heads = _headers(ls)
                 first = heads[0] if heads else len(ls)
                 pre = ls[:first]
-                if pno > 1 and any(it[0] == 'q' for it in items) and pre:        # suite de la question précédente (propositions reportées à la page suivante)
-                    q = [it for it in items if it[0] == 'q'][-1][1]
-                    q['parts'].append((pno, im, max(0, pre[0]['top'] - 8), (ls[first]['top'] - 8) if heads else min(im.height, max(l['bot'] for l in pre) + 10), pre))
-                else:
-                    for l in pre:
-                        if min(w[1] for w in l['words']) >= CONF_MIN and not _CUE_RE.search(l['text']):
-                            items.append(('text', l['text']))
-                        else:
-                            name = 'cei_scan_p%d_%d.png' % (pno, len(rep.images) + 1)
-                            rep.images[name] = _crop_png(im, l['top'] - 6, l['bot'] + 6, col)
-                            items += [('text', "(voir l'image)"), ('text', '[IMAGE:%s]' % name)]
-                            notes['bad'] += 1
+                if pre:
+                    prev_q = next((it[1] for it in reversed(items) if it[0] == 'q'), None)
+                    top, bot = max(0, pre[0]['top'] - 8), ((ls[first]['top'] - 8) if heads else min(im.height, max(l['bot'] for l in pre) + 10))
+                    if pno > 1 and prev_q is not None:                  # suite de la question précédente (propositions reportées à la page suivante)
+                        prev_q['parts'].append((pno, im, top, bot, pre))
+                    else:                                               # préambule (titre, consignes) : une image, jamais du texte lu
+                        name = 'cei_scan_p%d_%d.png' % (pno, len(rep.images) + 1)
+                        rep.images[name] = _crop_png(im, top, bot, col)
+                        rep.zone_text[name] = ' '.join(l['text'] for l in pre)
+                        if not rep.consigne_text:
+                            rep.consigne_text = _read_consigne(rep.images[name], rep.zone_text[name], env)
+                        items += [('text', "(voir l'image)"), ('text', '[IMAGE:%s]' % name)]
                 for k, hi in enumerate(heads):
                     end = heads[k + 1] if k + 1 < len(heads) else len(ls)
                     reg = ls[hi:end]
@@ -264,76 +400,75 @@ def read_scanned_pdf(path, dpi=200):
                     bot = (ls[end]['top'] - 8) if end < len(ls) else min(im.height, max(l['bot'] for l in reg) + 10)
                     items.append(('q', {'num': num, 'parts': [(pno, im, reg[0]['top'] - 8, bot, reg)]}))
 
-            # ── 2e passe : certitude, annexe, propositions ────────────────────────────────────────────────────────────────────────────────────
             qs = [it[1] for it in items if it[0] == 'q']
             for q in qs:
-                body, ann_words, key_line = [], [], None
-                for (pno, im, top, bot, reg) in q['parts']:
+                key_line, has_ann, letters = None, False, None
+                for part_i, (pno, im, top, bot, reg) in enumerate(q['parts']):
                     if col:                                              # annexe colorée : lue à part sur le masque de couleur
                         m = _annotation_mask(im.crop((0, int(top), im.width, int(bot))), col)
                         if m is not None:
+                            has_ann = True
                             key_line = key_line or _read_key_image(m, env)
-                            ann_words.append(1)
-                        lines = reg
                     else:
-                        lines, aw = _split_inline_key(reg)
+                        _, aw = _split_inline_key(reg)
                         if aw:
-                            ann_words.append(1)
+                            has_ann = True
                             key_line = key_line or (_read_key([aw, aw]) if all(w[1] >= CONF_MIN for w in aw if re.search(r'\w', w[0])) else None)
-                    body += lines
-                q['key_line'] = key_line
-                if ann_words and not key_line:
+                    got = _option_letters(im, col, xcol, top, bot, margin, env, offset=len(letters or []), bot_is_region_end=(part_i == len(q['parts']) - 1))
+                    if got:
+                        letters = (letters or []) + got
+                if has_ann and not key_line:
                     notes['key_unreadable'].append(q['num'])
-                words = [w for l in body for w in l['words']]
-                # lignes de l'annexe colorée qui se lisent dans le texte (zones d'annexe) : ignorées pour la certitude
-                q['certain'] = bool(words) and all(w[1] >= CONF_MIN for w in words) and not _CUE_RE.search(' '.join(w[0] for w in words))
-                q['body'] = body
-                letters = []
-                for l in body[1:] if body else []:
-                    m = _LABEL_RE.match(l['text'])
-                    if m and m.group(1) not in letters:
-                        letters.append(m.group(1))
+                if letters:                                              # une suite de pages : les lettres se suivent d'une partie à l'autre
+                    letters = [chr(65 + i) for i in range(len(letters))]
                 q['letters'] = letters
+                q['key_line'] = key_line
+                seen = []                                                # lettres que tesseract lit en début de ligne (recoupement, jamais seul juge)
+                for (_p, _im, _t, _b, reg) in q['parts']:
+                    for l in reg[1:] if reg and _HEAD_STRICT.match(reg[0]['text'] or '') else reg:
+                        m = _LABEL_RE.match(l['text'])
+                        if m and m.group(1) not in seen:
+                            seen.append(m.group(1))
+                n_ocr = 0
+                while n_ocr < len(seen) and chr(65 + n_ocr) in seen:
+                    n_ocr += 1
+                q['n_ocr'] = n_ocr
 
-            def prefix_len(letters):
-                n = 0
-                while n < len(letters) and chr(65 + n) in letters:
-                    n += 1
-                return n if n == len(letters) else 0
-
-            counts = [prefix_len(q['letters']) for q in qs if prefix_len(q['letters']) >= 2]
+            counts = [len(q['letters']) for q in qs if q['letters'] and len(q['letters']) >= 2]
             mode = Counter(counts).most_common(1)[0][0] if counts else 0
-
+            for q in qs:
+                n_geo = len(q['letters']) if q['letters'] else 0
+                if n_geo >= 2 and q['n_ocr'] == n_geo:
+                    q['n_opts'] = n_geo                                   # géométrie CONFIRMÉE par la lecture OCR des lettres
+                else:
+                    # Une erreur ne doit jamais aller dans le sens dangereux : trop peu de lettres = l'étudiant ne peut pas choisir la bonne réponse ;
+                    # une lettre de trop = défaut visible mais inoffensif. On prend donc le plus grand des trois indices.
+                    q['n_opts'] = max(n_geo, q['n_ocr'], mode)
+                    if q['n_opts'] != n_geo:
+                        notes['options_unsure'].append(q['num'])
+            # Le texte de l'énoncé n'est plus affiché : le TYPE se déduit des réponses de la marge. Dès qu'une question a deux bonnes réponses (ou « A seulement »),
+            # le sujet est à choix multiples (tout ou rien) pour toutes ses questions.
+            multi = any(q.get('key_line') and (q['key_line'].count(',') >= 1 or 'seulement' in q['key_line']) for q in qs)
             text = []
             for it in items:
                 if it[0] == 'text':
                     text.append(it[1]); continue
                 q = it[1]
-                n_opts = prefix_len(q['letters'])
-                if mode and n_opts != mode:
-                    notes['options_unsure'].append(q['num']); n_opts = mode
-                if q['certain']:
-                    lines = [' '.join(w[0] for w in l['words']) for l in q['body']]
-                    if q['key_line']:
-                        j = next((j for j, t in enumerate(lines) if j and re.match(r'^[A-H][.)]\s', t)), len(lines))
-                        lines.insert(j, q['key_line'])
-                    text += lines
-                    continue
-                text.append("Question %d. (voir l'image)" % q['num'])
+                n_opts = q['n_opts']
+                text.append("Question %d. (voir l'image)%s" % (q['num'], ' [QCM_MULTI]' if multi and n_opts >= 2 else ''))
+                body = []
                 for (pno, im, top, bot, reg) in q['parts']:
                     name = 'cei_scan_p%d_%d.png' % (pno, len(rep.images) + 1)
                     rep.images[name] = _crop_png(im, top, bot, col)
+                    rep.zone_text[name] = ' '.join(l['text'] for l in _split_inline_key(reg)[0])
                     text.append('[IMAGE:%s]' % name)
                 if q['key_line']:
                     text.append(q['key_line'])
                 text += ['%s. (voir l\'image)' % chr(65 + i) for i in range(n_opts)]
-                notes['bad'] += 1
-            if notes['bad']:
-                rep.scan_images = True
             if notes['key_unreadable']:
                 rep.uncertain.append((0, ['réponse de la marge illisible, question(s) ' + ', '.join(map(str, notes['key_unreadable']))]))
             if notes['options_unsure']:
-                rep.uncertain.append((0, ['nombre de propositions déduit des autres questions, question(s) ' + ', '.join(map(str, notes['options_unsure']))]))
+                rep.uncertain.append((0, ['nombre de propositions non mesuré sur la page, question(s) ' + ', '.join(map(str, notes['options_unsure']))]))
             rep.scan_notes = notes
             return ('\n'.join(text), rep) if text else None
     except Exception as e:                                             # jamais une erreur : l'OCR habituel prend le relais

@@ -1,5 +1,6 @@
 #!/usr/bin/env python
-"""PDF SCANNÉ avec formules (services/scan_math_reader) : jamais de formule devinée, jamais de réponse de la marge visible ni fausse.
+"""PDF SCANNÉ dont on reconnaît les questions (services/scan_math_reader) : AUCUN texte issu de l'OCR n'est affiché (chaque question = image fidèle du scan),
+jamais de réponse de la marge visible ni fausse, propositions A. à E. comptées sur la géométrie de la page.
     cd cei-api-v2 && .venv-base/bin/python scripts/test_scan_math_reader.py   (aucune écriture ; PDF réel privé hors dépôt : section ignorée s'il est absent)
 
 1. PDF réel de l'examen 256 transformé en SCAN (images sans couche texte, 150 / 200 / 300 dpi, rotation, bruit) :
@@ -57,8 +58,14 @@ if os.path.exists(SRC) and shutil.which('pdftoppm') and shutil.which('tesseract'
         wrong = {q: (keys[q], TRUTH[q]) for q in keys if keys[q] != TRUTH[q]}
         chk("AUCUNE réponse de la marge fausse (lue juste ou absente, jamais devinée)", not wrong, wrong)
         chk("les réponses de la marge sont lues (10 sur 10 sur ce scan)", len(keys) == 10 or name in ('bruit',), sorted(set(TRUTH) - set(keys)))
-        chk("chaque question a ses propositions A. à E.", all(len(re.findall(r'(?m)^[A-E]\. ', blk)) == 5 for blk in re.split(r'(?m)^Question \d+\.', t)[1:]))
-        chk("les zones de formules sont des images fidèles du scan (rien de deviné)", len(rep.images) >= 10 and rep.scan_images and not re.search(r'Yu|Eu,|€', t), len(rep.images))
+        chk("chaque question a EXACTEMENT ses 5 propositions A. à E.", [len(re.findall(r'(?m)^[A-E]\. ', blk)) for blk in re.split(r'(?m)^Question \d+\.', t)[1:]] == [5] * 10)
+        _ok = re.compile(r"(Question \d+\. )?\(voir l'image\)( \[QCM_MULTI\])?|\[IMAGE:[\w.]+\]|Réponse : [A-H](, [A-H])*( seulement)?|[A-E]\. \(voir l'image\)")
+        chk("AUCUN texte issu de l'OCR n'est affiché : seulement numéros, lettres, réponses, « (voir l'image) » et marqueurs d'image",
+            all(_ok.fullmatch(l) for l in t.split('\n')), [l for l in t.split('\n') if not _ok.fullmatch(l)][:3])
+        chk("le préambule (titre, consignes) est une image ; le texte lu est gardé en donnée interne", len(rep.images) >= 11 and len(rep.zone_text) == len(rep.images) and any('EXAMEN' in z.upper() for z in rep.zone_text.values()), len(rep.images))
+        from services.subject_normalizer import consigne_flags
+        _cf = consigne_flags(rep.consigne_text)
+        chk("la consigne du préambule (tout ou rien) est retrouvée par 2 lectures concordantes, pour le barème seulement", bool(rep.consigne_text) and _cf.get('all_or_nothing') is True, (rep.consigne_text[:80], _cf))
         if name == '200 dpi':
             leaks = 0
             for nm, png in rep.images.items():
@@ -89,13 +96,38 @@ chk("lectures qui divergent → aucune réponse (jamais devinée)", S._read_key(
 chk("« À seulement » : lettre accentuée et mot reconnus", S._read_key([w('Réponse', 'À', 'Sseulement*'), w('Réponse', 'A', 'seulement*')]) == 'Réponse : A seulement')
 chk("texte inattendu dans l'annexe → refusé", S._read_key([w('Réponse', 'D,E', 'x1'), w('Réponse', 'D,E', 'x1')]) is None)
 
-print('\n== Scan sans maths ==')
+print('\n== Scan structuré SANS maths (droit) : des images aussi, aucun texte lu affiché ==')
+tmp = tempfile.mkdtemp()
+from PIL import ImageFont
+pg = Image.new('RGB', (1654, 2339), (255, 255, 255)); dd = ImageDraw.Draw(pg)
+fnt = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf', 30)
+y = 200
+for q in (1, 2, 3):
+    dd.text((150, y), f"Question {q}. Quelle est la source principale du droit sénégalais ?", font=fnt, fill=(0, 0, 0)); y += 70
+    for L, t_ in zip('ABCD', ['La coutume', 'La loi', 'La jurisprudence', 'La doctrine']):
+        dd.text((380, y), f"{L}. {t_}", font=fnt, fill=(0, 0, 0)); y += 60
+    y += 60
+pdf = os.path.join(tmp, 'droit_q.pdf'); pg.save(pdf, resolution=200)
+r = S.read_scanned_pdf(pdf)
+chk("un scan à questions numérotées est lu par ce lecteur", r is not None)
+if r:
+    t = r[0]
+    chk("3 questions, 4 propositions chacune, aucun texte de droit affiché", [len(re.findall(r'(?m)^[A-D]\. \(voir', b)) for b in re.split(r'(?m)^Question \d+\.', t)[1:]] == [4, 4, 4] and 'droit' not in t.lower() and 'coutume' not in t.lower(), t[:200])
+shutil.rmtree(tmp, ignore_errors=True)
+
+print('\n== Scan sans questions numérotées ==')
 tmp = tempfile.mkdtemp()
 pg = Image.new('RGB', (1654, 2339), (255, 255, 255)); dd = ImageDraw.Draw(pg)
 for i, l in enumerate(["Le droit civil est une branche du droit privé.", "Article 1 : la personne est sujet de droit.", "Article 2 : le contrat est la loi des parties."]):
     dd.text((200, 300 + 60 * i), l, fill=(0, 0, 0))
 pdf = os.path.join(tmp, 'droit.pdf'); pg.save(pdf, resolution=200)
-chk("un scan de droit n'est pas pris pour des maths (OCR habituel conservé)", S.read_scanned_pdf(pdf) is None)
+chk("un scan sans questions numérotées n'est pas touché (OCR habituel conservé)", S.read_scanned_pdf(pdf) is None)
+from services.type_detector import detect_and_annotate
+_t = "Question 1. (voir l'image) [QCM_MULTI]\n[IMAGE:cei_scan_p1_1.png]\nA. (voir l'image)\nB. (voir l'image)\nC. (voir l'image)\nD. (voir l'image)\n"
+_o = detect_and_annotate(_t)
+_o = _o[0] if isinstance(_o, tuple) else _o
+chk("un [QCM_MULTI] écrit par le lecteur de scan n'est pas rabattu en [QCM] par le détecteur de type (énoncé = image)", '[QCM_MULTI]' in _o, _o[:80])
+
 shutil.rmtree(tmp, ignore_errors=True)
 
 print(f"\n{sum(RES)}/{len(RES)} vérifications réussies")

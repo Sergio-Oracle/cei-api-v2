@@ -23,5 +23,10 @@ if [ -f ../cei-next/scripts/test_code_runner.py ] && [ -x /tmp/pwenv/bin/python 
   if (cd ../cei-next && /tmp/pwenv/bin/python scripts/test_code_runner.py > /tmp/verif_front_code_runner.log 2>&1); then echo "OK   front/test_code_runner  ($(grep -oE '[0-9]+(/[0-9]+)? vérifications réussies' /tmp/verif_front_code_runner.log | tail -1))"
   else echo "ÉCHEC front/test_code_runner  → /tmp/verif_front_code_runner.log"; tail -5 /tmp/verif_front_code_runner.log; ko=1; fi
 fi
+# Brouillon intégré (texte + dessin, privé) dans un Chromium réel : sauvegarde locale, aucune requête réseau, dessin, effacement à la remise (04/12/2026)
+if [ -f ../cei-next/scripts/test_scratchpad.py ] && [ -x /tmp/pwenv/bin/python ]; then
+  if (cd ../cei-next && /tmp/pwenv/bin/python scripts/test_scratchpad.py > /tmp/verif_front_scratchpad.log 2>&1); then echo "OK   front/test_scratchpad  ($(grep -oE '[0-9]+(/[0-9]+)? vérifications réussies' /tmp/verif_front_scratchpad.log | tail -1))"
+  else echo "ÉCHEC front/test_scratchpad  → /tmp/verif_front_scratchpad.log"; tail -5 /tmp/verif_front_scratchpad.log; ko=1; fi
+fi
 [ $ko -eq 0 ] && echo "== Tout est bon : déploiement autorisé ==" || echo "== DÉPLOIEMENT REFUSÉ =="
 exit $ko

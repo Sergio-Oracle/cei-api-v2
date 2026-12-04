@@ -27,6 +27,7 @@ def chk(n,ok,d=''):
 try:
     a=mk(ExamStatus.SCHEDULED, now+timedelta(days=2), 60)
     chk("Planifié : titre, seuils, pagination, aléatoire, calculatrice, correction auto modifiables", put(a,{'title':'Nouveau titre','max_tab_switches':5,'questions_per_page':3,'randomize_questions':True,'enable_calculator':True,'auto_correct':True})[0]==200)
+    code,j=put(a,{'enable_scratchpad':True}); chk("Brouillon intégré : réglage modifiable (planifié) et relu dans l'examen", code==200 and j['exam'].get('enable_scratchpad') is True, (code,j))
     chk("Planifié : valeur invalide refusée (questions par page 999)", put(a,{'questions_per_page':999})[0]==400)
     code,j=put(a,{'end_time':(now+timedelta(days=2,minutes=90)).isoformat()+'Z'}); chk("Planifié : fin repoussée, durée recalculée (90 min)", code==200 and j['exam']['duration_minutes']==90, (code,j))
     b=mk(ExamStatus.ACTIVE, now-timedelta(minutes=10), 60)

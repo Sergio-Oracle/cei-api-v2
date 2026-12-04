@@ -125,7 +125,7 @@ FIELD_RULES = {
     'max_no_face_count': _int_range(-1, 200, 'Seuil de visage absent'),
     'ban_on_devtools': _bool, 'auto_ban_enabled': _bool,
     'enable_copy_paste': _bool, 'enable_right_click': _bool, 'enable_file_download': _bool,
-    'enable_calculator': _bool, 'allow_secondary_camera': _bool,
+    'enable_calculator': _bool, 'enable_scratchpad': _bool, 'allow_secondary_camera': _bool,
     'auto_correct': _bool,
     'randomize_questions': _bool,
     'questions_per_page': _int_range(0, 50, 'Questions par page'),

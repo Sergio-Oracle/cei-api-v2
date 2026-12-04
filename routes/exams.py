@@ -355,6 +355,7 @@ def create_online_exam():
             auto_correct=data.get('auto_correct', False),
             scheduled_correction_at=scheduled_correction_at,
             enable_calculator=data.get('enable_calculator', False),
+            enable_scratchpad=data.get('enable_scratchpad', False),
             allow_secondary_camera=data.get('allow_secondary_camera', False),
             require_biometric=data.get('require_biometric', False),
             run_environment_scan=data.get('run_environment_scan', False),

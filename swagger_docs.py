@@ -304,6 +304,7 @@ _SCHEMAS = {
             "auto_correct":        {"type": "boolean", "default": False},
             "results_published":   {"type": "boolean", "default": False},
             "enable_calculator":   {"type": "boolean", "default": False, "description": "Calculatrice scientifique intégrée à la page de composition"},
+            "enable_scratchpad":   {"type": "boolean", "default": False, "description": "Brouillon intégré (texte avec symboles maths + dessin) à la page de composition. Privé : reste sur l'appareil de l'étudiant, jamais envoyé, noté ni visible de l'enseignant ; effacé à la remise"},
             "allow_secondary_camera": {"type": "boolean", "default": False, "description": "Autorise l'étudiant à coupler une caméra secondaire via smartphone (angle latéral)"},
             "require_biometric": {"type": "boolean", "default": False, "description": "Exige une vérification d'identité par reconnaissance faciale avant l'accès à cet examen (opt-in par examen, décoché par défaut pour tout nouvel examen — les examens créés avant ce champ ne sont pas rétroactivement modifiés)"},
             "run_environment_scan": {"type": "boolean", "default": False, "description": "Exige un scan de l'environnement (webcam, ~8s) avant que l'étudiant puisse composer (opt-in par examen, décoché par défaut pour tout nouvel examen — les examens créés avant ce champ ne sont pas rétroactivement modifiés)"},
@@ -2331,6 +2332,7 @@ OPENAPI_SPEC = {
                         "auto_ban_enabled":    {"type": "boolean", "default": False, "description": "Si false (défaut), un seuil atteint (onglets/visage/devtools) envoie une alerte (agent autonome + notification) au lieu d'exclure automatiquement l'étudiant — décision manuelle requise."},
                         "enable_file_download": {"type": "boolean", "default": False, "description": "Autoriser le téléchargement des fichiers du sujet (images/vidéos/audios) — si false, bloque notamment le bouton de téléchargement natif des lecteurs vidéo/audio, indépendamment du clic droit"},
                         "enable_calculator":   {"type": "boolean", "default": False, "description": "Active une calculatrice scientifique intégrée à la page de composition (aucun appel réseau) — évite le recours à une calculatrice physique ou un téléphone, non vérifiables par le surveillant"},
+                        "enable_scratchpad":   {"type": "boolean", "default": False, "description": "Active un brouillon intégré (zone de texte avec symboles mathématiques + dessin libre) à la page de composition, à la place de la feuille de brouillon papier. Privé : le contenu reste sur l'appareil de l'étudiant (rechargement de page toléré), n'est jamais envoyé au serveur, noté ni visible de l'enseignant, et est effacé à la remise"},
                         "allow_secondary_camera": {"type": "boolean", "default": False, "description": "Autorise l'étudiant à coupler son smartphone comme caméra secondaire (angle latéral, QR code depuis la page d'examen) — voir POST /api/exam_attempts/{id}/phone_camera/pair"},
                         "require_biometric":   {"type": "boolean", "default": False, "description": "Exige une vérification d'identité par reconnaissance faciale avant l'accès à cet examen — opt-in par examen, décoché par défaut"},
                         "run_environment_scan": {"type": "boolean", "default": False, "description": "Exige un scan de l'environnement (webcam, ~8s, vérifie l'absence d'une autre personne) avant que l'étudiant puisse composer — opt-in par examen, décoché par défaut"},
@@ -4476,6 +4478,7 @@ OPENAPI_SPEC = {
                     "duration_minutes": {"type": "integer", "description": "Ignoré si end_time est fourni — recalculé automatiquement."},
                     "enable_file_download": {"type": "boolean", "description": "Autoriser le téléchargement des fichiers du sujet"},
                     "enable_calculator":   {"type": "boolean", "description": "Calculatrice scientifique intégrée à la page de composition"},
+                    "enable_scratchpad":   {"type": "boolean", "description": "Brouillon intégré (texte + dessin), privé, jamais envoyé ni noté"},
                     "require_biometric":   {"type": "boolean", "description": "Exige une vérification d'identité par reconnaissance faciale avant l'accès à cet examen"},
                     "run_environment_scan": {"type": "boolean", "description": "Exige un scan de l'environnement (webcam, ~8s) avant que l'étudiant puisse composer"}
                 }

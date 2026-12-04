@@ -770,6 +770,11 @@ class OnlineExam(Base):
     # examens (maths, sciences, finance...) donc opt-in par le professeur.
     enable_calculator = Column(Boolean, default=False)
 
+    # Brouillon intégré (texte + dessin) à la page de composition — remplace la feuille de brouillon papier (demande des
+    # auditeurs de maths de la formation continue). Privé : le contenu reste sur l'appareil de l'étudiant pendant l'examen,
+    # n'est jamais envoyé au serveur, ni noté, ni vu de l'enseignant. Opt-in par examen, décoché par défaut.
+    enable_scratchpad = Column(Boolean, default=False)
+
     # Deuxième caméra via smartphone (angle latéral, comble l'angle mort
     # hors écran) — opt-in par le professeur à la création de l'examen, le
     # bouton de couplage ne s'affiche à l'étudiant que si activé ici.
@@ -870,6 +875,7 @@ class OnlineExam(Base):
             'correction_triggered_at': self.correction_triggered_at.isoformat() if self.correction_triggered_at else None,
             'results_published': self.results_published or False,
             'enable_calculator': self.enable_calculator or False,
+            'enable_scratchpad': self.enable_scratchpad or False,
             'allow_secondary_camera': self.allow_secondary_camera or False,
             'require_biometric': self.require_biometric if self.require_biometric is not None else False,
             'run_environment_scan': self.run_environment_scan if self.run_environment_scan is not None else False,
@@ -1915,6 +1921,8 @@ def init_db():
     # statement_timeout=2s évite les blocages si la table est verrouillée par l'app active
     from sqlalchemy import text as _text
     _migrations = [
+        ("SELECT 1 FROM information_schema.columns WHERE table_name='online_exams' AND column_name='enable_scratchpad'",
+         "ALTER TABLE online_exams ADD COLUMN enable_scratchpad BOOLEAN DEFAULT FALSE"),
         ("SELECT 1 FROM information_schema.columns WHERE table_name='online_exams' AND column_name='results_published_at'",
          "ALTER TABLE online_exams ADD COLUMN results_published_at TIMESTAMP"),
         ("SELECT 1 FROM information_schema.columns WHERE table_name='online_exams' AND column_name='require_client'",

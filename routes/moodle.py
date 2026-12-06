@@ -30,7 +30,7 @@ from flask import Blueprint, jsonify, request
 from sqlalchemy.orm import joinedload
 
 from auth_paseto import paseto_required, get_current_user_id
-from helpers import require_admin
+from helpers import require_super_admin as require_admin   # configuration : administrateur seul
 from models import (get_session, User, UserRole, EC, UE, Semester, ECAssignment, StudentUEEnrollment,
                     MoodleInstance, Pole)
 from services import moodle_sync

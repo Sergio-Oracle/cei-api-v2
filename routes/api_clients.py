@@ -11,7 +11,7 @@ from flask import Blueprint, request, jsonify
 
 from auth_paseto import paseto_required
 from extensions import limiter
-from helpers import require_admin
+from helpers import require_super_admin as require_admin   # configuration : administrateur seul
 from models import get_session, ApiClient
 from api_key_auth import generate_api_key, hash_api_key, KEY_PREFIX_LEN
 

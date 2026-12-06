@@ -16,7 +16,7 @@ import re
 from flask import Blueprint, jsonify, request
 
 from auth_paseto import paseto_required
-from helpers import require_admin
+from helpers import require_super_admin as require_admin   # configuration : administrateur seul
 from models import get_session, RagEngine
 from services import ragflow_client
 from services.ragflow_client import RagflowClient, RagflowError

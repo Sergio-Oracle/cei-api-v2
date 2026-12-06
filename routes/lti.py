@@ -27,7 +27,7 @@ from flask import Blueprint, request, jsonify, redirect, make_response
 
 from auth_paseto import paseto_required, get_current_user_id, session_key
 from extensions import limiter
-from helpers import require_admin, utcnow
+from helpers import require_super_admin as require_admin, utcnow   # configuration : administrateur seul
 from cache import cache_get, cache_set, cache_delete
 from models import get_session, User, UserRole, OnlineExam, LtiLineItem
 from routes.oidc import _app_url, _issue_session_and_redirect

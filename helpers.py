@@ -11,8 +11,9 @@ def utcnow() -> datetime:
 
 
 def require_admin(session):
-    """Vérifie que l'utilisateur courant peut GÉRER LES UTILISATEURS et la configuration : l'administrateur
+    """Vérifie que l'utilisateur courant peut GÉRER LES COMPTES UTILISATEURS : l'administrateur
     ET, depuis le 06/12/2026, le responsable d'examen (« tout faire sauf toucher à l'administrateur »).
+    La CONFIGURATION (Moodle, RAG, LTI, clés API) reste sur require_super_admin.
     Ferme la session et renvoie None sinon (à l'appelant de retourner 403). Le responsable n'a JAMAIS
     la main sur un compte administrateur : voir touches_admin() / peut_attribuer_role(), à appeler
     partout où une cible ou un rôle est en jeu."""
@@ -20,6 +21,18 @@ def require_admin(session):
     from models import User, UserRole
     user = session.query(User).filter_by(id=get_current_user_id()).first()
     if not user or user.role not in (UserRole.ADMIN, UserRole.RESPONSABLE_EXAMEN):
+        session.close()
+        return None
+    return user
+
+
+def require_super_admin(session):
+    """ADMINISTRATEUR seul : configuration de la plateforme (Moodle, moteur RAG, LTI, clés d'accès externes).
+    Le responsable d'examen n'y a PAS accès (décision du 06/12/2026) ; il gère les comptes, pas la configuration."""
+    from auth_paseto import get_current_user_id
+    from models import User, UserRole
+    user = session.query(User).filter_by(id=get_current_user_id()).first()
+    if not user or user.role != UserRole.ADMIN:
         session.close()
         return None
     return user

@@ -20,7 +20,7 @@ _ew._send_notices = lambda notices: None
 import services.exam_health as _health
 _health.notify_anomalies = lambda: None
 from models import (get_session, User, UserRole, OnlineExam, ExamAttempt, EC, ProctorGroupEC, ECAssignment,
-                    ExamWave, ExamWaveStudent, ProctorAssignment, Subject, StudentUEEnrollment)
+                    ExamWave, ExamWaveStudent, ProctorAssignment, Subject, StudentUEEnrollment, UE)
 from auth_paseto import create_access_token
 from helpers import utcnow
 from werkzeug.security import generate_password_hash
@@ -113,6 +113,23 @@ try:
     check("l'administrateur peut toujours créer un administrateur", r.status_code in (200, 201), r.status_code)
     adm2 = s.query(User).filter_by(email=f'resp.{tag}.adm2@test.invalid').first()
     check("l'administrateur peut toujours modifier et supprimer", adm2 is not None and c.put(f'/api/admin/users/{adm2.id}', headers=ha, json={'full_name': 'Adm2 bis'}).status_code == 200 and c.delete(f'/api/admin/users/{adm2.id}', headers=ha).status_code == 200)
+    print('\n== Affectations : enseignants aux EC, étudiants aux UE (ouvertes au responsable) ==')
+    ec_t = s.query(EC).filter(EC.ue_id.isnot(None)).first(); ue_t = s.get(UE, ec_t.ue_id)
+    check("aperçu des affectations d'EC", c.get('/api/admin/ec_assignments/overview', headers=hm).status_code == 200)
+    r = c.post('/api/admin/ec_assignments', headers=hm, json={'ec_id': ec_t.id, 'professor_id': other.id})
+    asg = s.query(ECAssignment).filter_by(ec_id=ec_t.id, professor_id=other.id).first()
+    check("il affecte un enseignant à un EC", r.status_code == 201 and asg is not None, (r.status_code, r.get_data(as_text=True)[:140]))
+    r = c.delete(f'/api/admin/ec_assignments/{asg.id}', headers=hm); s.expire_all()
+    check("il retire l'affectation", r.status_code == 200 and s.query(ECAssignment).filter_by(ec_id=ec_t.id, professor_id=other.id).first() is None, r.status_code)
+    r = c.post('/api/admin/ec_assignments', headers=hm, json={'ec_id': ec_t.id, 'professor_id': admin.id})
+    check("un compte administrateur ne peut pas être affecté comme enseignant (404)", r.status_code == 404, r.status_code)
+    r = c.post('/api/admin/student_enrollments', headers=hm, json={'student_id': stud.id, 'ue_id': ue_t.id})
+    enr = s.query(StudentUEEnrollment).filter_by(student_id=stud.id, ue_id=ue_t.id).first()
+    check("il inscrit un étudiant à une UE", r.status_code == 201 and enr is not None, (r.status_code, r.get_data(as_text=True)[:160]))
+    r = c.delete(f'/api/admin/student_enrollments/{enr.id}', headers=hm); s.expire_all()
+    check("il retire l'inscription", r.status_code == 200 and s.query(StudentUEEnrollment).filter_by(student_id=stud.id, ue_id=ue_t.id).first() is None, r.status_code)
+    check("un enseignant reste refusé sur ces affectations", c.post('/api/admin/ec_assignments', headers=hp, json={'ec_id': ec_t.id, 'professor_id': other.id}).status_code == 403
+          and c.post('/api/admin/student_enrollments', headers=hp, json={'student_id': stud.id, 'ue_id': ue_t.id}).status_code == 403)
     print('\n== Configuration (Moodle, moteur RAG, LTI, clés API) : administrateur seul ; journal d\'activité : propriétaire seul ==')
     for url in ('/api/admin/api-clients', '/api/admin/moodle/instances', '/api/admin/rag/engines', '/api/admin/moodle/lti/tool-config'):
         r = c.get(url, headers=hm)

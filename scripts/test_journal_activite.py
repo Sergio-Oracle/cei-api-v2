@@ -45,7 +45,7 @@ try:
     r = c.delete(f'/api/subjects/{sid}', headers=hm)
     dl = rows(user_id=mgr.id, kind='delete')
     check("suppression tracée avec le NOM de ce qui a disparu", r.status_code in (200, 204) and dl and 'Sujet journal' in (dl[-1].target_label or ''), dl and dl[-1].target_label)
-    r = c.post('/api/admin/users', headers=hm, json={'email': f'x.{tag}@test.invalid', 'full_name': 'X', 'password': 'SecretTresLong-9', 'role': 'student'})
+    r = c.post('/api/admin/users', headers=hm, json={'email': f'x.{tag}@test.invalid', 'full_name': 'X', 'password': 'SecretTresLong-9', 'role': 'admin'})   # le responsable ne peut plus créer d'ADMINISTRATEUR : refus tracé
     ref = [x for x in rows(user_id=mgr.id) if x.rule == '/api/admin/users' and x.method == 'POST']
     check("une tentative REFUSÉE est tracée (403)", r.status_code == 403 and ref and ref[-1].status_code == 403)
     check("le mot de passe envoyé est masqué", ref and 'SecretTresLong-9' not in (ref[-1].details or '') and 'masqué' in (ref[-1].details or ''), ref and ref[-1].details)

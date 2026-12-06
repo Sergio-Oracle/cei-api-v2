@@ -213,7 +213,7 @@ def get_all_users():
     try:
         session = get_session()
         # Lecture ouverte au responsable d'examen (listes d'utilisateurs, étudiants compris) ;
-        # créer, modifier ou supprimer un compte reste réservé à l'administrateur.
+        # créer, modifier ou supprimer un compte lui est ouvert aussi, SAUF les comptes administrateurs.
         if not _require_admin_like(session):
             session.close()
             return jsonify({'error': 'Accès non autorisé'}), 403
@@ -346,7 +346,8 @@ def get_user_role_counts():
 def create_user():
     session = get_session()
     try:
-        if not _require_admin(session):
+        actor = _require_admin(session)
+        if not actor:
             session.close()
             return jsonify({'error': 'Accès non autorisé'}), 403
 
@@ -362,6 +363,9 @@ def create_user():
         role_str = data.get('role', 'student').upper()
         if role_str not in ['STUDENT', 'PROFESSOR', 'ADMIN', 'SURVEILLANT', 'SUPERVISEUR', 'RESPONSABLE_EXAMEN']:
             return jsonify({'error': 'Rôle invalide'}), 400
+        from helpers import peut_attribuer_role, touches_admin, MSG_ADMIN_PROTEGE
+        if not peut_attribuer_role(actor, UserRole[role_str]):
+            return jsonify({'error': MSG_ADMIN_PROTEGE}), 403
 
         # Niveau texte libre — fallback seulement si aucune Formation n'est
         # choisie (formation_id ci-dessous prime et dérive le vrai niveau via
@@ -414,15 +418,21 @@ def create_user():
 def update_user(target_id):
     session = get_session()
     try:
-        if not _require_admin(session):
+        actor = _require_admin(session)
+        if not actor:
             session.close()
             return jsonify({'error': 'Accès non autorisé'}), 403
 
         user = session.query(User).filter_by(id=target_id).first()
         if not user:
             return jsonify({'error': 'Utilisateur non trouvé'}), 404
+        from helpers import peut_attribuer_role, touches_admin, MSG_ADMIN_PROTEGE
+        if touches_admin(actor, user):
+            return jsonify({'error': MSG_ADMIN_PROTEGE}), 403
 
         data = request.get_json(silent=True) or {}
+        if 'role' in data and str(data['role']).upper() in UserRole.__members__ and not peut_attribuer_role(actor, UserRole[str(data['role']).upper()]):
+            return jsonify({'error': MSG_ADMIN_PROTEGE}), 403
         if 'full_name' in data:
             user.full_name = data['full_name']
         if 'email' in data and data['email'] != user.email:
@@ -470,7 +480,8 @@ def delete_user(target_id):
     try:
         me      = get_current_user_id()
         session = get_session()
-        if not _require_admin(session):
+        actor = _require_admin(session)
+        if not actor:
             session.close()
             return jsonify({'error': 'Accès non autorisé'}), 403
         if me == target_id:
@@ -481,6 +492,10 @@ def delete_user(target_id):
         if not user:
             session.close()
             return jsonify({'error': 'Utilisateur non trouvé'}), 404
+        from helpers import touches_admin, MSG_ADMIN_PROTEGE
+        if touches_admin(actor, user):
+            session.close()
+            return jsonify({'error': MSG_ADMIN_PROTEGE}), 403
 
         # ── Dépendances bloquantes ───────────────────────────────────────────
         # Ces relations ne peuvent être ni supprimées (perte d'audit/de contenu),

@@ -1120,7 +1120,7 @@ OPENAPI_SPEC = {
         "/api/admin/users": {
             "get": {
                 "tags": ["Administration"], "summary": "Liste de tous les utilisateurs (admin), paginée et triée A-Z",
-                "description": "Responsable d'examen : lecture seule, uniquement avec un filtre `role` autre que `student` (403 sinon). Triée par ordre alphabétique (insensible à la casse) sur full_name — pas par date de création. pole_id filtre les étudiants d'un pôle donné via la Formation (utiliser la valeur spéciale 'none' pour les étudiants sans formation/pôle assigné).",
+                "description": "Administrateur et responsable d'examen (tous rôles, étudiants compris). Triée par ordre alphabétique (insensible à la casse) sur full_name — pas par date de création. pole_id filtre les étudiants d'un pôle donné via la Formation (utiliser la valeur spéciale 'none' pour les étudiants sans formation/pôle assigné).",
                 "parameters": [
                     {"name": "role",     "in": "query", "schema": {"type": "string", "enum": ["admin","responsable_examen","professor","surveillant","superviseur","student"]}},
                     {"name": "pole_id",  "in": "query", "schema": {"type": "string"}, "description": "ID numérique d'un pôle, ou 'none' pour les étudiants sans pôle assigné."},
@@ -1216,7 +1216,7 @@ OPENAPI_SPEC = {
         },
         "/api/admin/users/{target_id}": {
             "put": {
-                "tags": ["Administration"], "summary": "Modifier un utilisateur (admin)",
+                "tags": ["Administration"], "summary": "Modifier un utilisateur (admin, responsable d'examen sauf comptes administrateurs)", "description": "**Droits (depuis le 06/12/2026)** : administrateur ET responsable d'examen. Le responsable d'examen gère tous les comptes SAUF les comptes administrateurs : il ne peut ni créer un compte administrateur, ni donner le rôle `admin` (création, import, changement de rôle), ni modifier (nom, e-mail, mot de passe, rôle, activation) ou supprimer un compte administrateur — 403 « Seul l'administrateur peut enrôler, modifier ou supprimer un compte administrateur ».",
                 "parameters": [{"name": "target_id", "in": "path", "required": True, "schema": {"type": "integer"}, "description": "ID de l'utilisateur à modifier"}],
                 "requestBody": {"content": {"application/json": {"schema": {
                     "type": "object",
@@ -1241,7 +1241,7 @@ OPENAPI_SPEC = {
         },
         "/api/admin/users/student-no-email": {"post": {
             "tags": ["Administration"],
-            "summary": "Créer un étudiant sans adresse email (admin)",
+            "summary": "Créer un étudiant sans adresse email (admin, responsable d'examen)",
             "description": "Crée un compte étudiant avec une adresse @no-email.cei.local générée automatiquement. Utile pour les étudiants sans email personnel.",
             "requestBody": {"required": True, "content": {"application/json": {"schema": {
                 "type": "object", "required": ["full_name"],
@@ -1952,7 +1952,7 @@ OPENAPI_SPEC = {
         "/api/admin/users/import-csv": {"post": {
             "tags": ["Import CSV"],
             "summary": "Importer des utilisateurs en masse depuis un fichier CSV",
-            "description": "Crée les comptes utilisateurs en masse. Envoie un email de bienvenue à chaque utilisateur avec email valide. Colonne optionnelle formation_code (étudiants uniquement) : rattache immédiatement l'étudiant à sa Formation (Pôle/Niveau dérivés) et l'inscrit à toutes les UE de cette formation — sans elle, l'étudiant est créé sans rattachement (badge \"Sans pôle\").",
+            "description": "**Droits (depuis le 06/12/2026)** : administrateur ET responsable d'examen. Le responsable d'examen gère tous les comptes SAUF les comptes administrateurs : il ne peut ni créer un compte administrateur, ni donner le rôle `admin` (création, import, changement de rôle), ni modifier (nom, e-mail, mot de passe, rôle, activation) ou supprimer un compte administrateur — 403 « Seul l'administrateur peut enrôler, modifier ou supprimer un compte administrateur ». Une ligne de rôle ADMIN envoyée par un responsable est ignorée (signalée dans les erreurs). Crée les comptes utilisateurs en masse. Envoie un email de bienvenue à chaque utilisateur avec email valide. Colonne optionnelle formation_code (étudiants uniquement) : rattache immédiatement l'étudiant à sa Formation (Pôle/Niveau dérivés) et l'inscrit à toutes les UE de cette formation — sans elle, l'étudiant est créé sans rattachement (badge \"Sans pôle\").",
             "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
                 "type": "object", "required": ["file"],
                 "properties": {"file": {"type": "string", "format": "binary", "description": "Fichier CSV (colonnes : full_name, email, role, password, formation_code [optionnel, étudiants])"}}

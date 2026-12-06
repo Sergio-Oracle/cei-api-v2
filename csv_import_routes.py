@@ -247,7 +247,7 @@ def register_csv_routes(app):
             session = get_session()
 
             user = session.query(User).filter_by(id=user_id).first()
-            if user.role != UserRole.ADMIN:
+            if not user or user.role not in (UserRole.ADMIN, UserRole.RESPONSABLE_EXAMEN):
                 session.close()
                 return jsonify({'error': 'Accès non autorisé'}), 403
 
@@ -335,7 +335,7 @@ def register_csv_routes(app):
             session = get_session()
 
             user = session.query(User).filter_by(id=user_id).first()
-            if user.role != UserRole.ADMIN:
+            if not user or user.role not in (UserRole.ADMIN, UserRole.RESPONSABLE_EXAMEN):
                 session.close()
                 return jsonify({'error': 'Accès non autorisé'}), 403
 
@@ -388,6 +388,9 @@ def register_csv_routes(app):
                     role_str = str(row['role']).strip().upper()
                     if role_str not in ['STUDENT', 'PROFESSOR', 'ADMIN']:
                         errors.append(f"Ligne {idx+2}: Rôle invalide '{row['role']}'")
+                        continue
+                    if role_str == 'ADMIN' and user.role != UserRole.ADMIN:
+                        errors.append(f"Ligne {idx+2}: seul l'administrateur peut enrôler un compte administrateur — ligne ignorée")
                         continue
 
                     # Vérifier email existant

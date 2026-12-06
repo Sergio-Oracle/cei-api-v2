@@ -11,17 +11,35 @@ def utcnow() -> datetime:
 
 
 def require_admin(session):
-    """Vérifie que l'utilisateur courant est ADMINISTRATEUR (gestion des utilisateurs : le
-    responsable d'examen n'y a pas accès), ferme la session et
-    renvoie None sinon (à l'appelant de retourner 403). Factorisé depuis
-    admin_users.py — utilisé aussi par routes/api_clients.py."""
+    """Vérifie que l'utilisateur courant peut GÉRER LES UTILISATEURS et la configuration : l'administrateur
+    ET, depuis le 06/12/2026, le responsable d'examen (« tout faire sauf toucher à l'administrateur »).
+    Ferme la session et renvoie None sinon (à l'appelant de retourner 403). Le responsable n'a JAMAIS
+    la main sur un compte administrateur : voir touches_admin() / peut_attribuer_role(), à appeler
+    partout où une cible ou un rôle est en jeu."""
     from auth_paseto import get_current_user_id
     from models import User, UserRole
     user = session.query(User).filter_by(id=get_current_user_id()).first()
-    if not user or user.role != UserRole.ADMIN:
+    if not user or user.role not in (UserRole.ADMIN, UserRole.RESPONSABLE_EXAMEN):
         session.close()
         return None
     return user
+
+
+def touches_admin(actor, target_user) -> bool:
+    """Vrai si `actor` (qui n'est pas administrateur) vise un compte ADMINISTRATEUR : interdit de l'enrôler,
+    le modifier (nom, e-mail, mot de passe, rôle, activation) ou le supprimer."""
+    from models import UserRole
+    return actor.role != UserRole.ADMIN and target_user is not None and target_user.role == UserRole.ADMIN
+
+
+def peut_attribuer_role(actor, role) -> bool:
+    """Seul l'administrateur peut donner le rôle ADMINISTRATEUR (création, import, changement de rôle) ;
+    le responsable d'examen attribue tous les autres rôles."""
+    from models import UserRole
+    return actor.role == UserRole.ADMIN or role != UserRole.ADMIN
+
+
+MSG_ADMIN_PROTEGE = "Seul l'administrateur peut enrôler, modifier ou supprimer un compte administrateur."
 
 
 def require_admin_like(session):

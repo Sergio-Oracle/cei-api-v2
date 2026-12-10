@@ -38,11 +38,12 @@ def makeup_candidates(exam_id):
         exam, _, err = _load(session, exam_id)
         if err:
             return err
-        if exam.makeup_of_id:
-            exam = session.get(OnlineExam, exam.makeup_of_id)        # un rattrapage se complète depuis les inscrits de l'examen d'origine
+        target = None
+        if exam.makeup_of_id:            # un rattrapage se complète depuis les inscrits de l'examen d'origine
+            target, exam = exam, session.get(OnlineExam, exam.makeup_of_id)
         return jsonify(M.candidates(
             session, exam, request.args.get('search') or '', request.args.get('include_composed') in ('1', 'true'),
-            request.args.get('limit', 200, type=int), request.args.get('offset', 0, type=int)))
+            request.args.get('limit', 200, type=int), request.args.get('offset', 0, type=int), target=target))
     finally:
         session.close()
 
@@ -50,13 +51,17 @@ def makeup_candidates(exam_id):
 @exam_makeup_bp.route('/api/online_exams/<int:exam_id>/makeups', methods=['GET'])
 @paseto_required
 def list_makeups(exam_id):
-    """Sessions de rattrapage de cet examen : [{id, title, start_time, end_time, status, students, participants}]."""
+    """Sessions de rattrapage de cet examen : [{id, title, start_time, end_time, status, students, participants}].
+    Appelé depuis un rattrapage : tous les rattrapages de l'examen d'origine."""
     session = get_session()
     try:
         exam, _, err = _load(session, exam_id)
         if err:
             return err
-        return jsonify({'makeups': M.list_makeups(session, exam), 'makeup_of_id': exam.makeup_of_id})
+        makeup_of_id = exam.makeup_of_id
+        if makeup_of_id:
+            exam = session.get(OnlineExam, makeup_of_id)
+        return jsonify({'makeups': M.list_makeups(session, exam), 'makeup_of_id': makeup_of_id})
     finally:
         session.close()
 
@@ -65,12 +70,17 @@ def list_makeups(exam_id):
 @paseto_required
 def create_makeup(exam_id):
     """Organise un rattrapage (examen à part). Corps : {student_ids: [..], start_time (ISO), end_time (ISO)}.
-    L'examen d'origine n'est pas modifié ; seuls les étudiants choisis accèdent au rattrapage."""
+    L'examen d'origine n'est pas modifié ; seuls les étudiants choisis accèdent au rattrapage. Appelé depuis un rattrapage, crée un
+    NOUVEAU rattrapage de l'examen d'origine (autant de rattrapages que nécessaire)."""
     session = get_session()
     try:
         exam, user, err = _load(session, exam_id)
         if err:
             return err
+        if exam.makeup_of_id:
+            exam, user, err = _load(session, exam.makeup_of_id)
+            if err:
+                return err
         data = request.get_json(silent=True) or {}
         try:
             start = _parse_utc_naive(data.get('start_time'))

@@ -94,9 +94,15 @@ try:
     chk('la liste du rattrapage contient les trois choisis', {x for (x,) in s.query(ExamMakeupStudent.student_id).filter_by(exam_id=mid)} == {a.id, b.id, cc.id})
     r = c.get(f'/api/online_exams/{eid}/makeups', headers=H(adm)).get_json()
     chk('l\'examen d\'origine liste son rattrapage', len(r['makeups']) == 1 and r['makeups'][0]['id'] == mid and r['makeups'][0]['students'] == 3, r)
-    r = c.get(f'/api/online_exams/{mid}/makeup/candidates?limit=500', headers=H(adm)).get_json()
-    chk('déjà admis : signalé dans la liste des candidats', all(x['makeup'] for x in c.get(f'/api/online_exams/{eid}/makeup/candidates?limit=500&include_composed=1', headers=H(adm)).get_json()['candidates'] if x['id'] in (a.id, b.id, cc.id)))
-    r = post([e.id], ex_=mid); chk('pas de rattrapage d\'un rattrapage', r.status_code == 400, r.get_json())
+    r = c.get(f'/api/online_exams/{mid}/makeup/candidates?limit=500&include_composed=1', headers=H(adm)).get_json()
+    rows = {x['id']: x for x in r['candidates']}
+    chk('depuis le rattrapage : ses convoqués sont signalés « déjà convoqués »', all(rows[i]['in_target'] and rows[i]['makeup'] for i in (a.id, b.id, cc.id)) and not rows[e.id]['in_target'], rows)
+    r = c.get(f'/api/online_exams/{eid}/makeup/candidates?limit=500', headers=H(adm)).get_json()
+    rows = {x['id']: x for x in r['candidates']}
+    chk('depuis l\'origine : convoqués à un rattrapage à venir, plus prioritaires', all(i not in rows for i in (a.id, b.id, cc.id)) and e.id in rows, list(rows))
+    r = c.get(f'/api/online_exams/{eid}/makeup/candidates?limit=500&include_composed=1', headers=H(adm)).get_json()
+    rows = {x['id']: x for x in r['candidates']}
+    chk('… mais toujours sélectionnables, avec le rattrapage à venir indiqué', all(rows[i]['pending'] == 'Rattrapage' and not rows[i]['makeup'] for i in (a.id, b.id, cc.id)), rows)
 
     print('\n== Accès : seuls les choisis ==')
     ids_of = lambda u: [x['id'] for x in (c.get('/api/online_exams', headers=H(u)).get_json() or [])]
@@ -123,6 +129,36 @@ try:
     r = c.post(f'/api/online_exams/{mid}/makeup_students', json={'student_ids': [f.id]}, headers=H(adm))
     chk('ajout d\'un non-inscrit refusé', r.status_code == 400, r.get_json())
     r = c.post(f'/api/online_exams/{mid}/start', json={}, headers=H(e)); chk('l\'étudiant ajouté peut composer', r.status_code in (200, 201), (r.status_code, r.get_json()))
+
+    print('\n== Nouveau rattrapage pour ceux qui ont manqué le rattrapage ==')
+    s.expire_all()
+    seen = now - timedelta(minutes=1)
+    s.query(ExamAttempt).filter_by(exam_id=mid, student_id=cc.id).update({'exam_seen_at': seen, 'answers': '{"1":"ok"}', 'score': 12.0})
+    s.query(ExamAttempt).filter_by(exam_id=mid, student_id=b.id).update({'exam_seen_at': seen, 'answers': '{"1":"bof"}', 'score': 6.0})
+    s.query(OnlineExam).filter(OnlineExam.id == mid).update({'end_time': now - timedelta(seconds=5), 'start_time': now - timedelta(hours=2)})
+    s.commit()
+    r = c.get(f'/api/online_exams/{eid}/makeup/candidates?limit=500', headers=H(adm)).get_json()
+    rows = {x['id']: x for x in r['candidates']}
+    chk('absent au rattrapage : de nouveau proposé, avec le rattrapage manqué', a.id in rows and rows[a.id]['absent'] and rows[a.id]['where'] == 'Rattrapage' and not rows[a.id]['makeup'], rows.get(a.id))
+    chk('sous la moyenne au rattrapage : proposé avec sa note du rattrapage', b.id in rows and rows[b.id]['below_average'] and rows[b.id]['score'] == 6.0, rows.get(b.id))
+    chk('reçu au rattrapage (12/20) : plus proposé d\'emblée', cc.id not in rows, list(rows))
+    r = c.get(f'/api/online_exams/{eid}/makeup/candidates?limit=500&include_composed=1', headers=H(adm)).get_json()
+    rows = {x['id']: x for x in r['candidates']}
+    chk('« tous les inscrits » : sa note du rattrapage est indiquée', rows[cc.id]['score'] == 12.0 and rows[cc.id]['where'] == 'Rattrapage', rows[cc.id])
+    r = c.post(f'/api/online_exams/{mid}/makeup_students', json={'student_ids': [g.id]}, headers=H(adm))
+    chk('rattrapage terminé : on n\'y ajoute plus personne', r.status_code == 400, r.get_json())
+    r = post([a.id, b.id], ex_=mid); j = r.get_json() or {}
+    chk('depuis le rattrapage terminé : un NOUVEAU rattrapage est organisé', r.status_code == 201, (r.status_code, j))
+    m2 = (j.get('exam') or {}).get('id'); made['exams'].append(m2)
+    s.expire_all(); x2 = s.get(OnlineExam, m2) if m2 else None
+    chk('… rattaché à l\'examen d\'origine, titre « — Rattrapage 2 »', x2 is not None and x2.makeup_of_id == eid and x2.title == 'Rattrapage test — Rattrapage 2', x2 and (x2.makeup_of_id, x2.title))
+    chk('… avec les deux étudiants choisis', {x for (x,) in s.query(ExamMakeupStudent.student_id).filter_by(exam_id=m2)} == {a.id, b.id})
+    r = c.get(f'/api/online_exams/{m2}/makeups', headers=H(adm)).get_json()
+    chk('depuis un rattrapage : tous les rattrapages de l\'examen sont listés', [x['id'] for x in r['makeups']] == [mid, m2], r)
+    r = post([a.id], ex_=m2); j = r.get_json() or {}
+    chk('autant de rattrapages que nécessaire (Rattrapage 3)', r.status_code == 201 and (j.get('exam') or {}).get('title') == 'Rattrapage test — Rattrapage 3', (r.status_code, j))
+    made['exams'].append((j.get('exam') or {}).get('id'))
+    chk('l\'examen d\'origine n\'est toujours pas modifié', s.get(OnlineExam, eid).status == ExamStatus.CLOSED)
 finally:
     s.close(); s2 = get_session()
     try:

@@ -49,53 +49,92 @@ def _makeups(session, base_exam):
     return session.query(OnlineExam).filter(OnlineExam.makeup_of_id == base_exam.id).order_by(OnlineExam.id).all()
 
 
-def _in_makeups(session, base_exam) -> dict:
-    """{student_id: titre du rattrapage} pour les étudiants déjà admis à un rattrapage de cet examen."""
-    ids = [m.id for m in _makeups(session, base_exam)]
-    if not ids:
+def _short(title: str) -> str:
+    """« Examen X — Rattrapage 2 » → « Rattrapage 2 »."""
+    return title.rsplit(' — ', 1)[-1] if ' — ' in (title or '') else (title or 'Rattrapage')
+
+
+def _history(session, base_exam, student_ids, target=None) -> dict:
+    """Pour chaque étudiant convoqué à au moins un rattrapage de cet examen :
+      - `pending` : rattrapage pas encore terminé auquel il est convoqué (le plus récent), sinon None ;
+      - `last` : (rattrapage terminé le plus récent auquel il était convoqué, sa tentative ou None) — son dernier résultat connu ;
+      - `in_target` : déjà dans le rattrapage `target`."""
+    makeups = _makeups(session, base_exam)
+    if not makeups:
         return {}
-    titles = {m.id: m.title for m in _makeups(session, base_exam)}
-    return {sid: titles[eid] for (sid, eid) in session.query(ExamMakeupStudent.student_id, ExamMakeupStudent.exam_id)
-            .filter(ExamMakeupStudent.exam_id.in_(ids)).all()}
+    by_id = {m.id: m for m in makeups}
+    now = _now()
+    rows = session.query(ExamMakeupStudent.student_id, ExamMakeupStudent.exam_id).filter(
+        ExamMakeupStudent.exam_id.in_(list(by_id)), ExamMakeupStudent.student_id.in_(student_ids)).all()
+    ended_pairs = [(sid, eid) for sid, eid in rows if by_id[eid].end_time <= now]
+    attempts = {}
+    if ended_pairs:
+        for a in session.query(ExamAttempt).filter(
+                ExamAttempt.exam_id.in_({eid for _, eid in ended_pairs}),
+                ExamAttempt.student_id.in_({sid for sid, _ in ended_pairs})).all():
+            attempts[(a.student_id, a.exam_id)] = a
+    out = {}
+    for sid, eid in sorted(rows, key=lambda r: r[1]):            # ordre de création des rattrapages
+        h = out.setdefault(sid, {'pending': None, 'last': None, 'in_target': False})
+        m = by_id[eid]
+        if target is not None and eid == target.id:
+            h['in_target'] = True
+        if m.end_time > now:
+            h['pending'] = m
+        else:
+            h['last'] = (m, attempts.get((sid, eid)))
+    return out
 
 
 PASS_MARK = 10.0      # sous la moyenne : note inférieure à 10/20
 
 
-def candidates(session, base_exam, search: str = '', include_composed: bool = False, limit: int = 200, offset: int = 0) -> dict:
-    """Étudiants inscrits à l'examen pouvant être convoqués au rattrapage.
+def candidates(session, base_exam, search: str = '', include_composed: bool = False, limit: int = 200, offset: int = 0,
+               target=None) -> dict:
+    """Étudiants inscrits à l'examen pouvant être convoqués à un rattrapage — autant de rattrapages que nécessaire.
 
+    La situation de chaque étudiant est son DERNIER résultat connu : celui du dernier rattrapage terminé auquel il était convoqué,
+    sinon celui de l'examen d'origine. Un étudiant absent au rattrapage peut donc être convoqué à un nouveau rattrapage.
     PRIORITAIRES (liste par défaut, remontés en premier) :
-      - les ABSENTS : n'ont pas pu se connecter pour composer (aucune copie réelle) ;
-      - les étudiants SOUS LA MOYENNE : note inférieure à 10/20.
-    Avec `include_composed` : tous les inscrits (les autres — 10/20 et plus, ou copie pas encore notée — suivent) ; la copie d'origine
-    reste intacte dans tous les cas.
-    Chaque ligne : id, name, email, absent, below_average, composed, score, makeup (titre du rattrapage où il est déjà convoqué)."""
+      - les ABSENTS : n'ont pas composé (à l'examen ou au dernier rattrapage où ils étaient convoqués) ;
+      - les étudiants SOUS LA MOYENNE : dernière note inférieure à 10/20.
+    Un étudiant déjà convoqué à un rattrapage à venir ou en cours n'est pas prioritaire (il peut quand même être choisi).
+    Avec `include_composed` : tous les inscrits ; les copies déjà rendues restent intactes dans tous les cas.
+    `target` (un rattrapage) : `in_target` signale les étudiants qui y sont déjà.
+    Chaque ligne : id, name, email, absent, below_average, composed, score, where (rattrapage d'où vient le résultat, sinon None),
+    pending (rattrapage à venir ou en cours où il est convoqué, sinon None), in_target, makeup (= « Déjà convoqué » à `target`)."""
     eligible = W.eligible_student_ids(session, base_exam)
     empty = {'candidates': [], 'total': 0, 'priority_total': 0, 'absent_total': 0, 'below_total': 0, 'composed_total': 0}
     if not eligible:
         return empty
     attempts = {a.student_id: a for a in session.query(ExamAttempt).filter(
         ExamAttempt.exam_id == base_exam.id, ExamAttempt.student_id.in_(eligible)).all()}
-    taken = _in_makeups(session, base_exam)
+    hist = _history(session, base_exam, eligible, target)
     users = {r[0]: (r[1], r[2]) for r in session.query(User.id, User.full_name, User.email).filter(User.id.in_(eligible)).all()}
     rows = []
     absent_total = below_total = composed_total = 0
     for sid in eligible:
+        h = hist.get(sid) or {'pending': None, 'last': None, 'in_target': False}
+        where = None
         a = attempts.get(sid)
+        if h['last'] is not None:                                 # dernier rattrapage terminé : c'est lui qui compte
+            last_m, a = h['last']
+            where = _short(last_m.title)
         comp = _composed(a)
         score = a.score if (comp and a is not None) else None
         absent = not comp
         below = comp and score is not None and float(score) < PASS_MARK
+        pending = _short(h['pending'].title) if h['pending'] is not None else None
         composed_total += 1 if comp else 0
-        absent_total += 1 if absent else 0
-        below_total += 1 if below else 0
-        priority = absent or below
+        absent_total += 1 if (absent and not pending) else 0
+        below_total += 1 if (below and not pending) else 0
+        priority = (absent or below) and not pending
         if not priority and not include_composed:
             continue
         name, email = users.get(sid, ('', ''))
         rows.append({'id': sid, 'name': name, 'email': email, 'absent': absent, 'below_average': bool(below), 'composed': comp,
-                     'score': score, 'makeup': taken.get(sid), '_priority': priority})
+                     'score': score, 'where': where, 'pending': pending, 'in_target': h['in_target'],
+                     'makeup': _short(target.title) if h['in_target'] else None, '_priority': priority})
     s = (search or '').strip().lower()
     if s:
         rows = [r for r in rows if s in (r['name'] or '').lower() or s in (r['email'] or '').lower()]

@@ -179,5 +179,22 @@ if os.path.exists(pdf) and shutil.which('pdftoppm') and shutil.which('tesseract'
 else:
     print('  (scan : pdftoppm/tesseract/PDF réel absents, section ignorée)')
 
+# Régression 11/12/2026 : un PDF dont la dernière page est un tableau « Q1 | R1 », « Q2 | R3 »… (lignes annexes voisines, sans intitulé de
+# question après elles) faisait boucler sans fin la mise en ordre des lignes annexes : l'envoi du sujet restait bloqué puis finissait en 504.
+import signal as _sg
+def _boucle(*_): raise TimeoutError('boucle infinie')
+_pdf_p9 = os.path.join(os.path.dirname(__file__), 'fixtures', 'examen_p9s1_matrices_annexes.pdf')
+if os.path.exists(_pdf_p9):
+    _sg.signal(_sg.SIGALRM, _boucle); _sg.alarm(60)
+    try:
+        import utils as _u, time as _tm
+        _t0 = _tm.time()
+        _t = _u.extract_text_from_pdf(_pdf_p9, math_report=[])      # (extract_text_from_pdf avale l'exception et se replie : on mesure donc la durée)
+        chk("PDF à lignes annexes voisines (réponses en tableau) : lu en moins de 10 s, sans boucle", bool(_t) and 'Question 10' in _t and _tm.time() - _t0 < 10)
+    except TimeoutError:
+        chk("PDF à lignes annexes voisines (réponses en tableau) : lu en moins de 10 s, sans boucle", False)
+    finally:
+        _sg.alarm(0)
+
 print(f"\n{sum(RES)}/{len(RES)} vérifications réussies")
 sys.exit(0 if all(RES) else 1)

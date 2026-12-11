@@ -478,7 +478,7 @@ class SubjectService:
                     from services import rubric_batches as _rb
                     from services.ai_service import _ai_concurrency
                     rubric = _rb.generate(_call_ai, _build_rubric_prompt, annotated, total_points, question_types,
-                                          workers=_ai_concurrency, on_progress=lambda d, t: _prog('rubric', d, t))
+                                          workers=max(1, _ai_concurrency - 1), on_progress=lambda d, t: _prog('rubric', d, t))
                 if rubric is None:
                     _prog('rubric', 0, 1)
                     rubric = _call_ai(system_prompt, user_msg, temperature=0.1)

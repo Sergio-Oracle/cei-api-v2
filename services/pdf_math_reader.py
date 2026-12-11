@@ -445,12 +445,14 @@ class _PageReader:
         # le texte annexe (« Réponse : D, E ») se range APRÈS les lignes de suite de l'énoncé, juste avant la première proposition
         label = re.compile(r'^(?:[A-Ha-h][.)]\s|Question\s+\d|Exercice\b|Partie\b|\d{1,2}[.)]\s)')
         i = 0
+        moved = set()      # chaque ligne annexe n'est déplacée qu'UNE fois : deux lignes annexes voisines se renvoyaient sans fin la balle (boucle infinie, 11/12)
         while i < len(out):
-            if out[i]['flag'] == 1:
+            if out[i]['flag'] == 1 and id(out[i]) not in moved:
                 j = i + 1
                 while j < len(out) and j <= i + 3 and not (out[j]['flag'] == 0 and label.match(out[j]['text'])):
                     j += 1
                 if j < len(out) and j <= i + 3 and j > i + 1:
+                    moved.add(id(out[i]))
                     out.insert(j - 1, out.pop(i))
                     continue
             i += 1

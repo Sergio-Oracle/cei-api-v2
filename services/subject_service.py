@@ -269,7 +269,11 @@ class SubjectService:
         rubric_mode: str = 'ai',
         total_points: int = 20,
         expected_questions: Optional[int] = None,
+        progress_id: Optional[str] = None,
     ) -> dict:
+        from services.upload_progress import set_progress as _set_progress
+        def _prog(stage, done=0, total=0):
+            _set_progress(creator_id, progress_id, stage, done, total)
         # Authorization check
         if role not in (UserRole.PROFESSOR, UserRole.ADMIN, UserRole.RESPONSABLE_EXAMEN):
             raise PermissionError('Accès non autorisé')
@@ -327,6 +331,7 @@ class SubjectService:
         loose_key, loose_n = {}, 0   # clés « Bonne réponse » d'énoncés sans numéros (voir subject_normalizer.loose_mcq)
         first_filename = None
         first_s3_key = None
+        _prog('extract')
         try:
             for f in files:
                 filename = f"subject_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{secure_filename(f.filename)}"
@@ -394,6 +399,7 @@ class SubjectService:
         has_vf  = 'vrai' in qt or 'faux' in qt
         # Le type de CHAQUE question est détecté d'après le document lui-même (QCM, plusieurs réponses, Vrai/Faux,
         # association, texte à trous, réponse courte, ouverte) — les cases de types cochées ne décident plus de rien.
+        _prog('analyse')
         from services.type_detector import detect_and_annotate
         _detect_reports, _parts = [], []
         for structured, txt in content_parts:
@@ -467,7 +473,15 @@ class SubjectService:
             try:
                 system_prompt, _ = _build_rubric_prompt(question_types, total_points, annotated, bool(corrige_text))
                 user_msg = annotated + (f"\n\n=== CORRIGÉ OFFICIEL (réponses à recopier) ===\n{corrige_text}" if corrige_text else '')
-                rubric = _call_ai(system_prompt, user_msg, temperature=0.1)
+                rubric = None
+                if not corrige_text:        # long sujet sans corrigé : barème par lots, en parallèle (repli sur l'appel unique si doute)
+                    from services import rubric_batches as _rb
+                    from services.ai_service import _ai_concurrency
+                    rubric = _rb.generate(_call_ai, _build_rubric_prompt, annotated, total_points, question_types,
+                                          workers=_ai_concurrency, on_progress=lambda d, t: _prog('rubric', d, t))
+                if rubric is None:
+                    _prog('rubric', 0, 1)
+                    rubric = _call_ai(system_prompt, user_msg, temperature=0.1)
                 from text_clean import strip_markdown as _strip_md_rubric
                 rubric = _strip_md_rubric(rubric)          # jamais de **gras** dans un barème : le correcteur automatique ne lirait plus les clés
             except Exception as ai_err:
@@ -528,6 +542,7 @@ class SubjectService:
                 print(f'[SubjectService] images de formules non rattachées : {_mm_err}')
             finally:
                 _ms.close()
+        _prog('finalize')
         _review_thread.join(timeout=90)
         detection['lost_lines'] = _lost
         from services.subject_count import count_units, declared_total

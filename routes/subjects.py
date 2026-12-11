@@ -228,6 +228,15 @@ def count_subject_questions():
         return jsonify({'error': 'Comptage impossible, vérifiez le fichier'}), 500
 
 
+@subjects_bp.route('/api/subjects/upload-progress/<progress_id>', methods=['GET'])
+@paseto_required
+def upload_progress(progress_id):
+    """Avancement réel de MA création de sujet en cours (extraction, analyse, barème lot n/N). Ne renvoie que mes propres données ;
+    {stage: null} si rien (Redis absent, trop tôt ou terminé) : l'écran garde alors son affichage minuté."""
+    from services.upload_progress import get_progress
+    return jsonify(get_progress(get_current_user_id(), progress_id) or {'stage': None})
+
+
 @subjects_bp.route('/api/subjects/upload', methods=['POST'])
 @paseto_required
 def upload_subject():
@@ -254,6 +263,7 @@ def upload_subject():
             rubric_mode=data.rubric_mode,
             total_points=data.total_points,
             expected_questions=_expected_questions(request.form),
+            progress_id=(request.form.get('progress_id') or '').strip() or None,
         )
 
         # 3. Return response

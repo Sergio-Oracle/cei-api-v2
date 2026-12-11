@@ -182,8 +182,12 @@ def _login_rate_limit_key():
 def login():
     try:
         data     = request.json or {}
-        email    = (data.get('email') or '').strip().lower()
-        password = data.get('password', '')
+        if not isinstance(data, dict):
+            data = {}
+        _email_raw, password = data.get('email') or '', data.get('password', '')
+        if not isinstance(_email_raw, str) or not isinstance(password, str):      # requête mal formée (objet à la place d'une chaîne) : refus propre, pas une erreur 500
+            return jsonify({'error': 'Email ou mot de passe incorrect'}), 401
+        email    = _email_raw.strip().lower()
         session  = get_session()
 
         user = session.query(User).filter_by(email=email).first()

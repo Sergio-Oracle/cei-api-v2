@@ -2129,6 +2129,7 @@ OPENAPI_SPEC = {
                     "ec_id": {"type": "integer"},
                     "title": {"type": "string"},
                     "rubric_mode": {"type": "string", "enum": ["ai", "manual"], "description": "'ai' = barème généré par l'IA (défaut), 'manual' = squelette vierge à compléter"},
+                    "progress_id": {"type": "string", "description": "Identifiant libre (8-64 caractères : lettres, chiffres, _ et -) choisi par le client pour suivre l'avancement réel via GET /api/subjects/upload-progress/{progress_id}. Facultatif."},
                     "total_points": {"type": "integer", "description": "Barème total souhaité (1-200, défaut 20). Quand le barème est rédigé par l'IA et que le document ne donne pas lui-même ses points, la somme est ramenée EXACTEMENT à ce total (mêmes proportions, pas de 0,25) ; `detection.points_note` l'indique. Les points écrits dans le document ou dans un corrigé officiel ne sont jamais modifiés. Les bonnes réponses écrites dans le document (« Réponse attendue : B ») font foi sur le barème de l'IA ; les autres sont relues une seconde fois (`detection.warnings` : « à relire »). `detection.warnings` reprend aussi le contrôle complet du sujet (erreurs et avertissements)."}
                 }
             }}}},
@@ -2136,6 +2137,14 @@ OPENAPI_SPEC = {
                 "201": {"description": "Sujet créé avec barème IA"},
                 "400": {"description": "Aucun fichier fourni, type non autorisé, ou contenu illisible"}
             }
+        }},
+
+        "/api/subjects/upload-progress/{progress_id}": {"get": {
+            "tags": ["Sujets"],
+            "summary": "Avancement réel de ma création de sujet en cours",
+            "description": "Renvoie `{stage, done, total}` : stage = `extract` | `analyse` | `rubric` (done/total = lot de barème n sur N : un long sujet sans corrigé est rédigé par lots de 8 questions, en parallèle) | `finalize`. `{stage: null}` si rien (trop tôt, terminé, Redis indisponible). Ne renvoie que les données de l'utilisateur connecté. Interrogé toutes les 2 s par l'écran de création.",
+            "parameters": [{"name": "progress_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "Avancement ou {stage: null}"}}
         }},
 
         # ══════════════════════════════════════════════════════════════════════

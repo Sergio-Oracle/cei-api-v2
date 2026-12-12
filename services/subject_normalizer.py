@@ -329,12 +329,221 @@ def _pdf_noise(lines):
     return out, changed
 
 
+# ── « Question 3 » seul sur sa ligne, énoncé à la ligne suivante (mise en page LaTeX / Word) ──────────────────────────────────────────────────
+# Le lecteur ne reconnaît une question que si le numéro est suivi de son texte sur la MÊME ligne : « Question 3 » + énoncé dessous restait
+# invisible (tout le document devenait « zone de réponse libre », 11/12/2026). On recolle le titre à la première ligne d'énoncé.
+_BARE_HEAD_RE = re.compile(r'^\s*(Question|Q)\.?\s*(\d{1,3})\s*[.:]?\s*$', re.I)
+
+
+def _bare_headings(lines):
+    idx = [k for k, l in enumerate(lines) if _BARE_HEAD_RE.match(l)]
+    if len(idx) < 3:
+        return list(lines), 0
+    out, n, k = [], 0, 0
+    while k < len(lines):
+        m = _BARE_HEAD_RE.match(lines[k])
+        if m:
+            j = k + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            nxt = lines[j] if j < len(lines) else ''
+            if nxt.strip() and not _BARE_HEAD_RE.match(nxt) and not _CHOICE_RE.match(nxt) and not _SECT_RE.match(nxt) and not _FILE_HEAD_RE.match(nxt) and j - k <= 2:
+                out.append(f"{m.group(1)} {m.group(2)}. {nxt.strip()}")
+                n += 1; k = j + 1
+                continue
+        out.append(lines[k]); k += 1
+    return out, n
+
+
+
+# ── Propositions numérotées « 1. 2. 3. … Pas de bonne réponse » → A) B) C) ─────────────────────────────────────────────────────────────────────
+# Sujet LaTeX : « Question 3 » puis cinq propositions numérotées 1. à 5. (la dernière : « Pas de bonne réponse »). Le lecteur ne connaît que les
+# propositions lettrées : les cinq lignes devenaient cinq sous-questions ouvertes (incident du 11/12/2026, Examen TEST P9S1). Preuve exigée :
+# une série 1..k (k ≥ 3) DANS une « Question N », dont la dernière proposition est « Pas de bonne réponse » / « Aucune de ces réponses » :
+# une liste de consignes (« 1. la matrice… 2. la trace… ») n'a jamais cette fin, elle n'est donc jamais touchée.
+_EXPLICIT_HEAD_RE = re.compile(r'^\s*Question\s+\d{1,3}\b', re.I)
+_NUM_OPT_RE = re.compile(r'^\s*(\d{1,2})\s*[.)]\s+(\S.*)$')
+_NONE_OPT_RE = re.compile(r'^\s*(?:pas\s+de\s+bonnes?\s+r[ée]ponses?|aucune?\s+(?:de\s+ces\s+|des\s+)?(?:r[ée]ponses?|propositions?|affirmations?)|aucune\s+bonne\s+r[ée]ponse|toutes\s+les\s+r[ée]ponses?\s+(?:sont\s+)?(?:fausses?|justes?))\b', re.I)
+
+
+def _numbered_options(lines):
+    out, n, i = list(lines), 0, 0
+    heads = [k for k, l in enumerate(out) if _EXPLICIT_HEAD_RE.match(l)]
+    if len(heads) < 2:
+        return out, 0
+    bounds = heads + [len(out)]
+    for b in range(len(heads)):
+        lo, hi = heads[b] + 1, bounds[b + 1]
+        for k in range(lo, hi):
+            if _SECT_RE.match(out[k]):
+                hi = k; break
+        i = lo
+        while i < hi:
+            m = _NUM_OPT_RE.match(out[i])
+            if m and m.group(1) == '1':
+                idx, want = [i], 2
+                j = i + 1
+                while j < hi:
+                    mj = _NUM_OPT_RE.match(out[j])
+                    if mj and int(mj.group(1)) == want:
+                        idx.append(j); want += 1
+                    elif mj or not out[j].strip() or _SECT_RE.match(out[j]):
+                        break                                   # autre numérotation, ligne vide ou titre : la série s'arrête (une ligne de suite d'une proposition est admise)
+                    j += 1
+                last = _NUM_OPT_RE.match(out[idx[-1]])
+                if len(idx) >= 3 and last and _NONE_OPT_RE.match(last.group(2)):
+                    for t, k in enumerate(idx):
+                        out[k] = f"{chr(65 + t)}) {_NUM_OPT_RE.match(out[k]).group(2)}"
+                    n += 1
+                i = j
+                continue
+            i += 1
+    return out, n
+
+
+
+# ── Options sur une même ligne : « 1. … , 2. … , 3. … » → une proposition par ligne ───────────────────────────────────────────────────────────────
+_MATH_SPAN_RE = re.compile(r'\\\(.*?\\\)', re.S)
+_INLINE_MARK_RE = re.compile(r'(?:(?<=^)|(?<=[\s,;]))(\d{1,2})\.\s+(?=\S)')
+
+
+def _split_inline_options(lines):
+    """Dans une « Question N », une ligne qui enchaîne plusieurs propositions numérotées consécutives (« 1. a, 2. b, 3. c, ») est coupée en une ligne par proposition.
+    Les formules \\( … \\) sont masquées avant la recherche des numéros : un « 2. » écrit dans une formule n'est jamais une coupure."""
+    heads = [k for k, l in enumerate(lines) if _EXPLICIT_HEAD_RE.match(l)]
+    if len(heads) < 3:
+        return list(lines), 0
+    out, n, inside = [], 0, False
+    for l in lines:
+        if _EXPLICIT_HEAD_RE.match(l):
+            inside = True
+        elif _SECT_RE.match(l):
+            inside = False
+        if inside and not _EXPLICIT_HEAD_RE.match(l):
+            masked = _MATH_SPAN_RE.sub(lambda m: '\x00' * len(m.group(0)), l)
+            marks = [(m.start(), int(m.group(1))) for m in _INLINE_MARK_RE.finditer(masked)]
+            if marks and marks[0][0] == len(l) - len(l.lstrip()):
+                seq = [marks[0]]
+                for pos, num in marks[1:]:
+                    if num == seq[-1][1] + 1:
+                        seq.append((pos, num))
+                if len(seq) >= 2:
+                    cuts = [p for p, _ in seq] + [len(l)]
+                    for a, b in zip(cuts, cuts[1:]):
+                        out.append(re.sub(r'[,;]\s*$', '', l[a:b].strip()))
+                    n += 1
+                    continue
+        out.append(l)
+    return out, n
+
+
+# ── Dernier exercice sans « Question N » : UNE question ouverte ───────────────────────────────────────────────────────────────────────────────────
+# « Exercice 2 On considère … Ecrire une fonction … 1. la matrice … 2. la trace … » : ses lignes « 1. 2. 3. » sont des consignes de la même question, pas des
+# questions. Le titre reste sur sa ligne, l'énoncé devient « Question N+1. … » et les numéros de ses consignes sont protégés (un espace sans chasse devant).
+_ZWSP = '\u200b'
+
+
+def _exercise_to_question(lines):
+    heads = [k for k, l in enumerate(lines) if _EXPLICIT_HEAD_RE.match(l)]
+    if len(heads) < 3:
+        return list(lines), 0
+    last = heads[-1]
+    nums = [int(re.search(r'\d+', lines[k]).group(0)) for k in heads]
+    sect = [k for k, l in enumerate(lines) if k > last and _SECT_RE.match(l)]
+    if not sect:
+        return list(lines), 0
+    out, n, nxt = list(lines), 0, max(nums) + 1
+    bounds = sect + [len(lines)]
+    for b, k in enumerate(sect):
+        m = re.match(r'^(\s*(?:Partie|Section|Exercice|Part)\s+(?:[IVX]+|\d+))(?![\w.])\s*[:\-–—]?\s*(.*)$', lines[k], re.I)
+        if not m or not m.group(2).strip() or _TYPE_MARK_RE.search(m.group(2)):
+            continue
+        if sum(1 for j in range(k + 1, bounds[b + 1]) if _NUM_OPT_RE.match(lines[j]) or re.match(r'^\s*\([a-z]\)\s', lines[j])) < 2:
+            continue                                    # sans au moins deux consignes numérotées ou (a) (b), rien à protéger : le texte est laissé tel quel
+        out[k] = m.group(1).strip() + '\n' + f"Question {nxt}. {m.group(2).strip()} [OUVERT]"
+        for j in range(k + 1, bounds[b + 1]):
+            if _NUM_OPT_RE.match(out[j]):
+                out[j] = _ZWSP + out[j].lstrip()
+        nxt += 1; n += 1
+    return '\n'.join(out).split('\n'), n
+
+
+# ── Tableau de réponses en fin d'épreuve (« Réponses aux questions / Q1 R3 / Q2 R5 … ») : le corrigé n'est JAMAIS montré à l'étudiant ──────────────────
+_KEY_ROW_RE = re.compile(r'^\s*Q\s*(\d{1,3})\s*[:\-–]?\s*R\s*(\d{1,2})\s*$', re.I)
+_KEY_TITLE_RE = re.compile(r'^\s*(?:r[ée]ponses?|corrig[ée]|solutions?|bar[eè]me)\b[^\n]{0,40}$', re.I)
+
+
+def extract_answer_table(text):
+    """(texte sans le tableau, {numéro de question: rang de la proposition}) pour un bloc de ≥ 3 lignes « Q1 R3 ». Le titre qui le précède et le numéro de page qui le
+    suit partent avec lui ; sans bloc, le texte est rendu tel quel."""
+    lines = (text or '').split('\n')
+    rows = [k for k, l in enumerate(lines) if _KEY_ROW_RE.match(l)]
+    if len(rows) < 3 or rows[-1] - rows[0] + 1 != len(rows):
+        return text, {}
+    lo, hi = rows[0], rows[-1]
+    keys = {}
+    for k in rows:
+        m = _KEY_ROW_RE.match(lines[k])
+        keys[int(m.group(1))] = int(m.group(2))
+    if lo > 0 and _KEY_TITLE_RE.match(lines[lo - 1]):
+        lo -= 1
+    while hi + 1 < len(lines) and re.match(r'^\s*\d{1,3}\s*$', lines[hi + 1]):
+        hi += 1
+    return '\n'.join(lines[:lo] + lines[hi + 1:]), keys
+
+
+_RUBRIC_HEAD_RE = re.compile(r'^\s*(?:#+\s*)?\**\s*Question\s+(\d{1,3})\b(.*)$', re.I)
+_PTS_RE = re.compile(r'\(\s*([\d.,]+)\s*(?:pts?|points?)\s*\)', re.I)
+
+
+def apply_table_keys(rubric, keys, multi=()):
+    """Barème rédigé par l'IA : l'entrée de chaque question à clé du tableau de réponses est RÉÉCRITE avec cette clé (et les points que l'IA lui a donnés) —
+    l'IA ne choisit jamais la bonne réponse d'une question dont l'enseignant a donné la clé, et sa justification (parfois fausse) disparaît.
+    Une entrée sans points lisibles reste intacte (rien n'est inventé). Retourne (barème, [numéros réécrits])."""
+    lines = (rubric or '').split('\n')
+    heads = [(i, int(m.group(1))) for i, m in ((i, _RUBRIC_HEAD_RE.match(l)) for i, l in enumerate(lines)) if m]
+    if not heads:
+        return rubric, []
+    out, done, last = [], [], 0
+    for idx, (i, num) in enumerate(heads):
+        end = heads[idx + 1][0] if idx + 1 < len(heads) else len(lines)
+        for k in range(i + 1, end):                      # la ligne de total ou le séparateur finaux ne font pas partie de la dernière entrée
+            if re.match(r'^\s*(?:─{3,}|-{3,}|TOTAL\b|Total\b)', lines[k]):
+                end = k
+                break
+        if num not in keys:
+            continue
+        pm = _PTS_RE.search(lines[i]) or next((m for m in (_PTS_RE.search(x) for x in lines[i + 1:end]) if m), None)
+        if not pm:
+            continue
+        out += lines[last:i]
+        ls = keys[num]
+        plural = num in multi or len(ls) > 1
+        out += [f"Question {num} ({pm.group(1)} pts) :", f"  • Bonne{'s' if plural else ''} réponse{'s' if plural else ''} : " + ', '.join(f"{x})" for x in ls)]
+        last = end
+        done.append(num)
+    out += lines[last:]
+    return '\n'.join(out), done
+
+
 def normalize(content):
     """Retourne (contenu_normalisé, liste de modifications lisibles). Aucune écriture ailleurs."""
     if not content or not isinstance(content, str):
         return content, []
     lines = content.split('\n')
     notes = []
+    lines, n = _bare_headings(lines)
+    if n:
+        notes.append(f"{n} titre(s) « Question N » seul(s) sur leur ligne recollé(s) à leur énoncé")
+    lines, n = _split_inline_options(lines)
+    if n:
+        notes.append(f"{n} ligne(s) de propositions numérotées remises une par ligne")
+    lines, n = _numbered_options(lines)
+    if n:
+        notes.append(f"{n} série(s) de propositions numérotées 1. 2. 3. converties en propositions lettrées A) B) C)")
+    lines, n = _exercise_to_question(lines)
+    if n:
+        notes.append(f"{n} exercice(s) sans question numérotée devenu(s) une question ouverte")
     lines, n = _pdf_noise(lines)
     if n:
         notes.append(f"{n} pied(s) de page, point(s) isolé(s) retirés ou énoncé(s) séparé(s) de la proposition précédente")

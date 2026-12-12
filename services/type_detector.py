@@ -38,8 +38,9 @@ _DIRECTION_RE = re.compile(r'^\s*(?:Horizontalement|Verticalement)\s*:?\s*$', re
 _UPLOAD_CUE_RE = re.compile(r'(?:joignez|déposez|téléversez|transmettez|envoyez|rendez|uploadez)[^.\n]{0,50}(?:fichier|document|rapport|travail|projet|code|capture|schéma|tableur)', re.I)
 _UPLOAD_LINE_RE = re.compile(r'^\s*(?:Fichier|Pi[èe]ce\s+jointe|D[ée]p[ôo]t)\s*:', re.I)
 _HINT_RE = re.compile(r'\s*[☐□▢]\s*indice\s*$', re.I)
-_MULTI_RE = re.compile(r'plusieurs\s+(?:bonnes?\s+)?r[ée]ponses|toutes\s+les\s+(?:bonnes?\s+)?r[ée]ponses|une\s+ou\s+plusieurs|cochez\s+toutes|'
+_MULTI_RE = re.compile(r'plusieurs\s+(?:bonnes?\s+)?r[ée]ponses|la\s*\(?\s*ou\s+les\s*\)?\s+bonnes?\s+r[ée]ponses?|toutes\s+les\s+(?:bonnes?\s+)?r[ée]ponses|une\s+ou\s+plusieurs|cochez\s+toutes|'
                        r'(?:cochez|s[ée]lectionnez|choisissez)\s+(?:les\s+)?(?:\d+|deux|trois|quatre)\s+(?:affirmations?|r[ée]ponses?|propositions?|cases?)', re.I)
+_GLOBAL_MULTI_RE = re.compile(r'la\s*\(\s*ou\s+les\s*\)\s+bonnes?\s+r[ée]ponses?', re.I)       # forme sans ambiguïté : la consigne vaut pour tout le sujet
 # « 2.3 QCM » : titre d'une partie (numéro à deux niveaux + quelques mots, sans phrase), pas la question 2 (examen 256, 03/12/2026)
 _SUBHEAD_RE = re.compile(r'^\s*\d{1,2}\.\d{1,2}\s+[^\W\d][^.?!:;]{1,38}$')
 _EXPLICIT_Q_RE = re.compile(r'^\s*Question\s+\d{1,3}\b', re.I)
@@ -198,9 +199,15 @@ def _section_context(lines):
     """Pour chaque ligne : (titre, consigne) de la partie qui la contient."""
     ctx, title, consigne = [], '', ''
     seen_q = False
+    glob = ''          # consigne écrite en tête du document (avant toute partie) qui vaut pour TOUTES les parties : « choisir la (ou les) bonne réponse »
+    first_sect = True
     for l in lines:
         if _SECT_RE.match(l.strip()):
-            title, consigne, seen_q = l.strip(), '', False
+            if first_sect:
+                first_sect = False
+                if _GLOBAL_MULTI_RE.search(consigne):
+                    glob = ' ' + _GLOBAL_MULTI_RE.search(consigne).group(0)
+            title, consigne, seen_q = l.strip(), glob, False
         elif _is_q(l):
             seen_q = True
         elif not seen_q and l.strip():
@@ -232,7 +239,7 @@ def detect_and_annotate(content, crosswords=None):
         cur = _MARK_RE.search(head).group(1).upper() if has_marker else None
         text_all = ' '.join([head] + [b for b in body if b.strip()])
         want = None
-        if cur in ('ASSOCIATION', 'TRI', 'ORDRE', 'TROUS', 'CLOZE', 'ZONES', 'COURT', 'NUMERIQUE', 'CALCULEE', 'VF', 'APPARIEMENT', 'CODE', 'SUBOPEN') \
+        if cur in ('ASSOCIATION', 'TRI', 'ORDRE', 'TROUS', 'CLOZE', 'ZONES', 'COURT', 'NUMERIQUE', 'CALCULEE', 'VF', 'APPARIEMENT', 'CODE', 'SUBOPEN', 'OUVERT') \
                 and not (cur == 'VF' and len(choices) >= 2 and not _VF_TITLE_RE.search(text_all + title)):
             want = cur                                         # structure déjà exprimée : respectée
         elif len(choices) >= 2 and len(_GAP_RE.findall(text_all)) >= 2:

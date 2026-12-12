@@ -328,6 +328,8 @@ class SubjectService:
         scan_consignes = []  # consigne d'un scan (barème seulement)
         zone_texts = {}      # PDF scannés (services/scan_math_reader) : texte lu par OCR de chaque zone-image — donnée INTERNE, jamais affichée
         math_images = {}   # lignes de formules d'un PDF qu'on n'a pas pu lire avec certitude : image fidèle (voir pdf_math_reader)
+        _table_override = None
+        table_keys = {}              # {n° de question: rang de la proposition} lu dans un tableau « Q1 R3 » de fin d'épreuve
         loose_key, loose_n = {}, 0   # clés « Bonne réponse » d'énoncés sans numéros (voir subject_normalizer.loose_mcq)
         first_filename = None
         first_s3_key = None
@@ -362,6 +364,10 @@ class SubjectService:
                     corrige_keys.append(read_corrige_file(filepath, part))   # clés lues dans le corrigé (gras, tableaux, grille remplie)
                     corrige_raw.append(part)
                 else:
+                    # Tableau « Réponses aux questions : Q1 R3 … » en fin d'épreuve : le corrigé sort du sujet (jamais montré aux étudiants) et sert au barème
+                    from services.subject_normalizer import extract_answer_table
+                    part, _tbl = extract_answer_table(part)
+                    table_keys.update(_tbl)
                     orig_texts.append(part)
                     part, nrep = normalize_exam_text(part)
                     if not nrep.get('structured'):
@@ -463,6 +469,28 @@ class SubjectService:
                         annotated, det_rubric, det_warns = _ann2, _rub2, []
             except Exception as _ik_err:
                 print(f'[SubjectService] clés du corrigé non lues : {_ik_err}')
+        if table_keys and not (det_rubric and not det_warns):
+            # Tableau de réponses « Q1 R3 » : rang → lettre de la proposition. Épreuve 100 % QCM : barème écrit SANS IA ; sinon l'IA le rédige à partir de ces clés (corrigé).
+            try:
+                from routes.exams import _parse_subject_blocks_ordered
+                from services.subject_normalizer import rubric_from_inline_keys, consigne_flags
+                _blks = _parse_subject_blocks_ordered(annotated)
+                _tk, _lines_k = {}, []
+                for _b in _blks:
+                    if _b['type'] in ('qcm', 'qcm_multi'):
+                        _lt = [c['letter'] for c in (_b.get('choices') or [])]
+                        _r = table_keys.get(int(_b['num']))
+                        if _r and 1 <= _r <= len(_lt):
+                            _tk[int(_b['num'])] = [_lt[_r - 1]]
+                            _lines_k.append(f"Question {int(_b['num'])} : bonne réponse {_lt[_r - 1]})")
+                if _tk and all(b['type'] in ('qcm', 'qcm_multi') for b in _blks):
+                    _ann3, _rub3 = rubric_from_inline_keys(annotated, _tk, total_points, consigne_flags('\n'.join(orig_texts + scan_consignes)))
+                    if _rub3:
+                        annotated, det_rubric, det_warns = _ann3, _rub3, []
+                elif _tk:
+                    _table_override = (_tk, {int(b['num']) for b in _blks if b['type'] == 'qcm_multi'})     # barème IA, clés réécrites ensuite
+            except Exception as _tk_err:
+                print(f'[SubjectService] tableau de réponses non lu : {_tk_err}')
         if det_rubric and not det_warns:
             rubric = det_rubric
             rubric_source = 'corrigé'
@@ -487,6 +515,9 @@ class SubjectService:
             except Exception as ai_err:
                 print(f'[SubjectService] AI unavailable for rubric: {ai_err}')
 
+        if _table_override and rubric and rubric_source == 'ia':
+            from services.subject_normalizer import apply_table_keys
+            rubric, _ = apply_table_keys(rubric, _table_override[0], _table_override[1])      # source restant « ia » : le total des points est ensuite contrôlé
         if corrige_keys and not (det_rubric and not det_warns):
             from services.corrige_reader import merge as _merge_keys, rubric_from_exercise_key
             _ex_rubric, _ex_warns = rubric_from_exercise_key(annotated, _merge_keys(corrige_keys))

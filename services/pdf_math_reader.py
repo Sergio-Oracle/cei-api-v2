@@ -34,11 +34,23 @@ _SYMBOLS = {
     '×': r'\times', '·': r'\cdot', '⋅': r'\cdot', '÷': r'\div', '±': r'\pm', '∓': r'\mp', '∂': r'\partial', '∇': r'\nabla', '∘': r'\circ', '⊕': r'\oplus', '⊗': r'\otimes',
     '∧': r'\wedge', '∨': r'\vee', '¬': r'\neg', '⟨': r'\langle', '⟩': r'\rangle', '‖': r'\|', '⌊': r'\lfloor', '⌋': r'\rfloor', '⌈': r'\lceil', '⌉': r'\rceil',
     '′': "'", '″': "''", '−': '-', '–': '-', '∕': '/', '⁄': '/', '∖': r'\setminus', '∣': r'\mid', '⊥': r'\perp', '∠': r'\angle', '°': r'^\circ', 'ℓ': r'\ell', 'ℏ': r'\hbar',
-    '…': r'\ldots', '⋯': r'\cdots', '∑': r'\sum', '∏': r'\prod', '∫': r'\int', '∮': r'\oint', '≪': r'\ll', '≫': r'\gg', '∥': r'\parallel',
-    '{': r'\{', '}': r'\}', '%': r'\%', '&': r'\&', '#': r'\#', '$': r'\$', '_': r'\_', '\\': r'\backslash',
+    '…': r'\ldots', '⋯': r'\cdots', '⋮': r'\vdots', '⋱': r'\ddots', '⋰': r'\iddots', '∑': r'\sum', '∏': r'\prod', '∫': r'\int', '∮': r'\oint', '≪': r'\ll', '≫': r'\gg', '∥': r'\parallel',
+    '\u0338': r'\not', '{': r'\{', '}': r'\}', '%': r'\%', '&': r'\&', '#': r'\#', '$': r'\$', '_': r'\_', '\\': r'\backslash',
 }
 _BLACKBOARD = {'N': 'N', 'R': 'R', 'Z': 'Z', 'Q': 'Q', 'C': 'C', 'P': 'P', 'K': 'K', 'H': 'H', 'F': 'F'}
-_STRONG_MATH_RE = re.compile('[∑∏∫√∈∉≤≥≠≈∞∂∇∪∩⊂⊃⇒⇔→αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ]')
+_STRONG_MATH_RE = re.compile('[∑∏∫√∈∉≤≥≠≈∞∂∇∪∩⊂⊃⇒⇔→αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ\u239b-\u23a6\uf8eb-\uf8fb⋮⋱⋯]')
+
+# Grands crochets / parenthèses d'une matrice (LaTeX pmatrix / bmatrix) : pièces haut / extension / bas → (côté, type) ; type p = parenthèses, b = crochets
+_MBR = {}
+for _cs, _side, _typ in (('\u239b\u239c\u239d\uf8eb\uf8ec\uf8ed', 'L', 'p'), ('\u23a1\u23a2\u23a3\uf8ee\uf8ef\uf8f0', 'L', 'b'),
+                         ('\u239e\u239f\u23a0\uf8f6\uf8f7\uf8f8', 'R', 'p'), ('\u23a4\u23a5\u23a6\uf8f9\uf8fa\uf8fb', 'R', 'b')):
+    for _c in _cs:
+        _MBR[_c] = (_side, _typ)
+# Polices de symboles (CMSY / Latin Modern) dont le texte extrait est le code brut du glyphe
+_SYMBOL_CODES = {'6': '\u0338', '0': '′'}
+# Accents isolés (police OT1 de LaTeX : l'accent est un glyphe à part, posé sur la lettre) → accent combinant Unicode
+_ACCENTS = {'´': '\u0301', '\u02ca': '\u0301', '`': '\u0300', '\u02cb': '\u0300', 'ˆ': '\u0302', '¨': '\u0308', '˜': '\u0303',
+            'ˇ': '\u030c', '˘': '\u0306', '¸': '\u0327', '˚': '\u030a'}
 _PUNCT_END = ',;.:'
 _DELIMS = {'(': r'\left(', ')': r'\right)', '[': r'\left[', ']': r'\right]', '{': r'\left\{', '}': r'\right\}'}
 
@@ -59,6 +71,7 @@ class Tok:
     bhi: float = 0.0            # ligne de base la plus haute (numérateur)
     top: float = 0.0
     bot: float = 0.0
+    side: str = ''              # grand crochet de matrice : côté « L » / « R »
     annot: bool = False         # texte annexe (autre famille de police, plus petit) : « Réponse : D, E »
     used: bool = False
 
@@ -147,20 +160,122 @@ class _PageReader:
             if c['size'] >= 0.9 * self.base and not is_math_font(c['fontname']) and c['text'].strip():
                 f = _family(c['fontname']); fam[f] = fam.get(f, 0) + 1
         main_fams = {f for f, n in fam.items() if n >= 0.1 * max(fam.values())} if fam else set()
+        big_fams = {_family(c['fontname']) for c in chars if c['size'] >= 0.9 * self.base and c['text'].strip()}   # police aussi employée en taille normale (chiffres de fraction / d'indice : pas du texte annexe)
+        chars = self._compose_accents(chars)
         for c in chars:
             ch = c['text']
+            if ch.startswith('(cid:') and 'MSAM' in (c['fontname'] or '').upper():
+                continue                                   # case à cocher □ (police MSAM) : sans valeur pour la lecture du sujet
+            fam_name = _family(c['fontname'])
+            if fam_name in ('LMMathSymbols', 'CMSY') and ch in _SYMBOL_CODES:
+                ch = c['text'] = _SYMBOL_CODES[ch]          # « 6 » = ≠ (barre oblique sur =), « 0 » = prime : codes bruts de la police de symboles
+            elif fam_name in ('LMMathExtension', 'CMEX') and ch in 'pqrs':
+                ch = c['text'] = '√'                        # signe radical agrandi (tailles 1 à 4)
             m = c.get('matrix')
             bl = self.H - m[5] if m else c['bottom'] - 0.2 * c['size']
             f = c['fontname']
             ismath = is_math_font(f)
             tk = Tok(ch, c['x0'], c['x1'], c['size'], bl, f, ismath, top=c['top'], bot=c['bottom'])
-            if c['size'] < 0.9 * self.base and not ismath and _family(f) not in main_fams:
+            if c['size'] < 0.9 * self.base and not ismath and _family(f) not in main_fams and _family(f) not in big_fams:
                 tk.annot = True
-            if ch[:1] in _BIGOPS and ismath:
+            if ismath and ch in _MBR:
+                tk.kind = 'mbr'; tk.side, tk.latex = _MBR[ch]
+            elif ch[:1] in _BIGOPS and ismath:
                 tk.kind = 'bigop'
             elif ismath and ch[:1] in _DELIMS and (len(ch) > 1 or 'Extension' in f or 'CMEX' in f.upper()):
                 tk.kind = 'delim'; tk.latex = _DELIMS[ch[:1]]
             self.toks.append(tk)
+
+    @staticmethod
+    def _compose_accents(chars):
+        """« ´ » puis « e » (ou l'inverse) superposés → « é » : l'accent isolé se pose sur la lettre qu'il recouvre (même ligne, même police)."""
+        import unicodedata
+        acc = [c for c in chars if c['text'] in _ACCENTS and not is_math_font(c['fontname'])]
+        if not acc:
+            return chars
+        drop = set()
+        for a in acc:
+            cx = (a['x0'] + a['x1']) / 2
+            best = None
+            for c in chars:
+                if c is a or id(c) in drop or len(c['text']) != 1 or not c['text'].isalpha() or c['fontname'] != a['fontname']:
+                    continue
+                if not (c['x0'] - 0.4 <= cx <= c['x1'] + 0.4):
+                    continue
+                if not (-0.7 * c['size'] <= a['top'] - c['top'] <= 0.3 * c['size']):
+                    continue
+                if best is None or abs((c['x0'] + c['x1']) / 2 - cx) < abs((best['x0'] + best['x1']) / 2 - cx):
+                    best = c
+            if best is None:
+                continue
+            comp = unicodedata.normalize('NFC', best['text'] + _ACCENTS[a['text']])
+            if len(comp) == 1:
+                best['text'] = comp
+                drop.add(id(a))
+        return [c for c in chars if id(c) not in drop]
+
+    # -- matrices (pmatrix / bmatrix) ------------------------------------------------------------------------------------------------------------------
+    def _bracket_stacks(self, side):
+        ts = sorted([t for t in self.toks if t.kind == 'mbr' and t.side == side and not t.used], key=lambda t: (t.x0, t.top))
+        stacks = []
+        for t in ts:
+            for st in stacks:
+                last = st[-1]
+                if abs(last.x0 - t.x0) <= 1.0 and last.latex == t.latex and t.top - max(x.bot for x in st) <= 1.2 * t.size and t.bot >= last.top:
+                    st.append(t); break
+            else:
+                stacks.append([t])
+        return [st for st in stacks if len(st) >= 2]
+
+    def _matrices(self):
+        S = self.base
+        rights = self._bracket_stacks('R')
+        for ls in self._bracket_stacks('L'):
+            top, bot, x1 = min(t.top for t in ls), max(t.bot for t in ls), max(t.x1 for t in ls)
+            ink = 0.75 * ls[0].size       # la boîte des pièces de crochet (police d'extension) est décalée vers le haut par rapport à l'encre : les lignes du bas sont plus bas que `bot`
+            cand = [r for r in rights if r[0].latex == ls[0].latex and min(t.x0 for t in r) > x1
+                    and abs(min(t.top for t in r) - top) <= 3.0 and abs(max(t.bot for t in r) - bot) <= 3.0]
+            if not cand:
+                continue
+            rs = min(cand, key=lambda r: min(t.x0 for t in r))
+            rights.remove(rs)
+            rx0 = min(t.x0 for t in rs)
+            content = [t for t in self.toks if not t.used and t.kind not in ('mbr', 'bigop') and not t.annot and x1 - 0.5 <= t.cx <= rx0 + 0.5
+                       and top - 2.0 <= (t.top + t.bot) / 2 <= bot + ink + 2.0]
+            for t in ls + rs:
+                t.used = True
+            if not content:
+                self._lost = getattr(self, '_lost', []) + ls + rs
+                continue
+            for t in content:
+                t.used = True
+            size = max([t.size for t in content if t.kind == 'char'] + [S])
+            rows = self._rows(content, size)
+            cells_by_row = []
+            for _, atoms in rows:
+                atoms = sorted(atoms, key=lambda a: a['x0'])
+                cells = []
+                for a in atoms:
+                    if cells and a['x0'] - cells[-1][-1]['x1'] <= 0.5 * size:
+                        cells[-1].append(a)
+                    else:
+                        cells.append([a])
+                cells_by_row.append([_fix_delims(_atoms_latex(c, True)) for c in cells])
+            ncol = {len(r) for r in cells_by_row}
+            if not cells_by_row or len(ncol) != 1 or '' in {x for r in cells_by_row for x in r}:
+                # lignes de longueurs différentes : structure non fiable → image fidèle de la zone, jamais une matrice devinée
+                self._lost = getattr(self, '_lost', []) + [t for t in content if t.kind == 'char'][:1] + ls[:1]
+                continue
+            env = 'pmatrix' if ls[0].latex == 'p' else 'bmatrix'
+            lat = r'\begin{%s} %s \end{%s}' % (env, r' \\ '.join(' & '.join(r) for r in cells_by_row), env)
+            row_bls = [bl for bl, _ in rows]
+            # ligne de base du texte voisin (« A = » … « est décomposable ») : la matrice s'y accroche
+            near = [t.bl for t in self.toks if not t.used and t.kind == 'char' and not t.annot and t.size >= 0.85 * S
+                    and top - 2.0 <= (t.top + t.bot) / 2 <= bot + ink + 2.0 and min(row_bls) - 1.5 <= t.bl <= max(row_bls) + 1.5]
+            bl = (sorted(near, key=lambda b: abs(b - sum(row_bls) / len(row_bls)))[0] if near else sum(row_bls) / len(row_bls))
+            comp = Tok('', ls[0].x0, max(t.x1 for t in rs), S, bl, '', True, 'mat', lat, blo=max(row_bls), bhi=min(row_bls), top=top, bot=bot + ink)
+            self.toks.append(comp)
+            self.rep.structures['mat'] = self.rep.structures.get('mat', 0) + 1
 
     # -- barres (fractions, racines) -----------------------------------------------------------------------------------------------------------------
     def _bars(self):
@@ -223,11 +338,11 @@ class _PageReader:
 
     @staticmethod
     def _lo(t: Tok) -> float:
-        return t.blo if t.kind in ('frac', 'rad') else t.bl
+        return t.blo if t.kind in ('frac', 'rad', 'mat') else t.bl
 
     @staticmethod
     def _hi(t: Tok) -> float:
-        return t.bhi if t.kind in ('frac', 'rad') else t.bl
+        return t.bhi if t.kind in ('frac', 'rad', 'mat') else t.bl
 
     @staticmethod
     def _rad_base(inner, y):
@@ -371,7 +486,8 @@ class _PageReader:
             if sub:
                 suffix += '_' + self._group(sub)
             if sup:
-                suffix += '^' + self._group(sup)
+                g = self._inline(sup)
+                suffix += g if g in ("'", "''") else '^' + (g if (len(g) == 1 or re.fullmatch(r'\\[A-Za-z]+', g)) else '{%s}' % g)      # prime : b' (jamais b^')
             atoms.append({'tok': m, 'latex': lat + suffix, 'x0': m.x0, 'x1': right, 'math': ismath, 'raw': m.t if m.kind == 'char' else None, 'suffix': suffix,
                           'top': min([m.top] + [s.top for s in mine]), 'bot': max([m.bot] + [s.bot for s in mine])})
         return atoms
@@ -394,10 +510,79 @@ class _PageReader:
             parts.append(_atoms_latex(atoms, math=True))
         return _fix_delims(' '.join(p for p in parts if p).strip())
 
+    # -- propositions disposées en colonnes ------------------------------------------------------------------------------------------------------------
+    _LABEL_RE = re.compile(r'^(?:\d{1,2}|[A-Ha-h])[.)]$')
+
+    @classmethod
+    def _words(cls, atoms):
+        words = []
+        for a in atoms:
+            if words and a['x0'] - words[-1][-1]['x1'] <= 2.5:
+                words[-1].append(a)
+            else:
+                words.append([a])
+        return words
+
+    @classmethod
+    def _label_of(cls, word):
+        raw = ''.join(a['raw'] or '' for a in word)
+        return raw if cls._LABEL_RE.match(raw) else None
+
+    def _columns(self, out):
+        """Propositions rangées en colonnes (LaTeX multicols) : une ligne d'étiquettes « 1. 2. 3. » puis, dessous, le contenu de chacune (une ou
+        deux lignes, avec parfois « 5. Pas de bonne réponse » au milieu). On rend une ligne par proposition, « 1. contenu » : l'étiquette d'une
+        colonne s'attache au contenu situé SOUS elle, jamais à un voisin."""
+        def lab_row(o):
+            ws = self._words(sorted(o['atoms'], key=lambda a: a['x0'])) if o.get('atoms') else []
+            labs = [self._label_of(w) for w in ws]
+            return (ws, labs) if ws and all(labs) else (None, None)
+        res, i = [], 0
+        while i < len(out):
+            o = out[i]
+            words, labels = lab_row(o)
+            if words:
+                xs = [w[0]['x0'] for w in words]
+                body = []
+                j = i + 1
+                while (j < len(out) and out[j].get('atoms') and out[j]['bl'] - o['bl'] <= 3.5 * self.base
+                       and min(a['x0'] for a in out[j]['atoms']) >= xs[0] - 8.0 and lab_row(out[j])[0] is None):
+                    body.append(out[j]); j += 1
+                if body:
+                    nums = re.sub(r'\D', '', labels[-1])
+                    last_num = int(nums) if nums else None
+                    cols = [[] for _ in xs]                  # par colonne : une liste d'atomes par ligne
+                    extra = []
+                    for r in body:
+                        rowcols = [[] for _ in xs]
+                        cur_extra = None
+                        for w in self._words(sorted(r['atoms'], key=lambda a: a['x0'])):
+                            lab = self._label_of(w)
+                            nl = re.sub(r'\D', '', lab) if lab else ''
+                            if cur_extra is None and lab and last_num is not None and nl == str(last_num + len(extra) + 1) and w[0]['x0'] > xs[-1]:
+                                cur_extra = []; extra.append(cur_extra)
+                            if cur_extra is not None:
+                                cur_extra.extend(w); continue
+                            k = max([jj for jj, x in enumerate(xs) if w[0]['x0'] >= x - 8.0] or [0])
+                            rowcols[k].extend(w)
+                        for k in range(len(xs)):
+                            if rowcols[k]:
+                                cols[k].append(rowcols[k])
+                    items = [[list(w)] + cols[k] for k, w in enumerate(words)] + [[e] for e in extra]
+                    for n, rows_k in enumerate(items):
+                        text = ' '.join(t for t in (_row_text(r) for r in rows_k) if t)
+                        res.append({'bl': o['bl'] + 0.01 * n, 'flag': 0, 'text': text, 'top': o['top'], 'bot': body[-1]['bot'],
+                                    'atoms': [a for r in rows_k for a in r]})
+                    i = j
+                    continue
+            res.append(o)
+            i += 1
+        return res
+
     # -- page entière ----------------------------------------------------------------------------------------------------------------------------------
     def lines(self) -> list[str]:
         self._lost = []
         self._reduce()
+        self._matrices()
         self._bigops()
         pool = [t for t in self.toks if not t.used]
         annot = [t for t in pool if t.annot]
@@ -411,7 +596,8 @@ class _PageReader:
         for bl, atoms in rows:
             top = min([a['top'] for a in atoms] + [bl - 0.8 * self.base]) if atoms else bl
             bot = max([a['bot'] for a in atoms] + [bl + 0.3 * self.base]) if atoms else bl
-            out.append({'bl': bl, 'flag': 0, 'text': _row_text(atoms), 'top': top, 'bot': bot})
+            out.append({'bl': bl, 'flag': 0, 'text': _row_text(atoms), 'top': top, 'bot': bot, 'atoms': atoms})
+        out = self._columns(out)
         # lignes dont un caractère n'a pas pu être placé avec certitude → image fidèle de la ligne (jamais une formule devinée)
         bad_rows = set()
         for t in self._lost:
@@ -458,7 +644,7 @@ class _PageReader:
             i += 1
         if bad_rows:
             self.rep.uncertain.append((self.pno, sorted({t.t for t in self._lost})[:12]))
-        return [o['text'] for o in out if o['text']]
+        return [_fix_text(o['text']) for o in out if o['text']]
 
     def _crop(self, top, bot, idx):
         """PNG (200 dpi) de la bande [top, bot] de la page ; renvoie le nom de fichier (stocké dans Report.images) ou '' si le rendu est impossible."""
@@ -475,6 +661,31 @@ class _PageReader:
 
 
 # ── Mise en mots / en maths ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+_LIGATURES = {'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬀ': 'ff', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st', '\u00ad': ''}
+_ACC_TEXT = {k: v for k, v in _ACCENTS.items() if k not in ('`', '\u02cb')}
+
+
+def fix_text(t: str) -> str:
+    """Texte ordinaire d'un PDF LaTeX : ligatures (ﬁ ﬂ…) défaites ; accent isolé qui suit sa lettre (« e´ » → « é »), sauf si le résultat n'est pas une lettre."""
+    import unicodedata
+    for k, v in _LIGATURES.items():
+        t = t.replace(k, v)
+    if any(a in t for a in _ACC_TEXT):
+        out = []
+        for ch in t:
+            if ch in _ACC_TEXT and out and out[-1].isalpha():
+                comp = unicodedata.normalize('NFC', out[-1] + _ACC_TEXT[ch])
+                if len(comp) == 1:
+                    out[-1] = comp
+                    continue
+            out.append(ch)
+        t = ''.join(out)
+    return t
+
+
+_fix_text = fix_text
+
+
 def _push(out: list, piece: str) -> None:
     """Ajoute `piece` ; une commande LaTeX (\\sum, \\alpha…) ne doit jamais être collée à la lettre ou au chiffre qui suit."""
     if out and piece and re.search(r'\\[A-Za-z]+$', out[-1]) and re.match(r'[A-Za-z0-9]', piece):
@@ -514,7 +725,7 @@ def _atoms_latex(atoms, math: bool = True) -> str:
             out.append(' ')
         _push(out, a['latex'])
         i += 1
-    return re.sub(r'\s+', ' ', ''.join(out)).strip()
+    return re.sub(r'\\not\s*=', r'\\neq', re.sub(r'\s+', ' ', ''.join(out)).strip())
 
 
 def _fix_delims(lat: str) -> str:
@@ -591,7 +802,7 @@ def read_pdf(path: str, plain_page=None):
                     rep.uncertain.append((no, ['erreur : %s' % e]))
                     pages.append((plain_page(page) if plain_page else page.extract_text()) or '')
             else:
-                pages.append((plain_page(page) if plain_page else page.extract_text()) or '')
+                pages.append(fix_text((plain_page(page) if plain_page else page.extract_text()) or ''))
     return '\n'.join(p for p in pages if p).strip(), rep
 
 

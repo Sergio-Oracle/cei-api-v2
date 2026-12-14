@@ -3986,6 +3986,47 @@ OPENAPI_SPEC = {
         # RÉCLAMATIONS
         # ══════════════════════════════════════════════════════════════════════
 
+        "/api/feedback": {
+            "post": {
+                "tags": ["Messages à l'équipe"], "summary": "Envoyer une suggestion / demande / problème à l'équipe de la plateforme (tout compte connecté)",
+                "description": "Limité à 5 messages par heure et 20 par jour et par compte. Les administrateurs sont notifiés.",
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                    "type": "object", "required": ["message"],
+                    "properties": {
+                        "category": {"type": "string", "enum": ["suggestion", "demande", "probleme", "autre"]},
+                        "subject":  {"type": "string", "maxLength": 200},
+                        "message":  {"type": "string", "minLength": 10, "maxLength": 3000},
+                        "page":     {"type": "string", "description": "Page d'où le message est écrit (facultatif)"}
+                    }
+                }}}},
+                "responses": {"201": {"description": "Message enregistré"}, "400": {"description": "Message trop court ou trop long"}, "429": {"description": "Limite d'envoi atteinte"}}
+            }
+        },
+        "/api/feedback/mine": {
+            "get": {"tags": ["Messages à l'équipe"], "summary": "Mes messages et les réponses reçues",
+                    "responses": {"200": {"description": "{items: [...]}"}}}
+        },
+        "/api/admin/feedback": {
+            "get": {
+                "tags": ["Messages à l'équipe"], "summary": "Boîte de réception des administrateurs",
+                "parameters": [
+                    {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["new", "in_progress", "done", "declined"]}},
+                    {"name": "category", "in": "query", "schema": {"type": "string", "enum": ["suggestion", "demande", "probleme", "autre"]}},
+                    {"name": "q", "in": "query", "schema": {"type": "string"}, "description": "Recherche dans le nom, l'e-mail, le sujet et le message"},
+                    {"name": "page", "in": "query", "schema": {"type": "integer"}}, {"name": "per_page", "in": "query", "schema": {"type": "integer"}}],
+                "responses": {"200": {"description": "{items, total, page, per_page, counts, unread}"}, "403": {"description": "Réservé aux administrateurs"}}
+            }
+        },
+        "/api/admin/feedback/{fid}": {
+            "put": {
+                "tags": ["Messages à l'équipe"], "summary": "Changer le statut et/ou répondre (l'auteur est notifié)",
+                "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+                    "status": {"type": "string", "enum": ["new", "in_progress", "done", "declined"]},
+                    "response": {"type": "string", "maxLength": 3000}}}}}},
+                "responses": {"200": {"description": "Message mis à jour"}, "404": {"description": "Introuvable"}}
+            },
+            "delete": {"tags": ["Messages à l'équipe"], "summary": "Supprimer un message", "responses": {"200": {"description": "Supprimé"}}}
+        },
         "/api/reclamations": {
             "get": {
                 "tags": ["Réclamations"], "summary": "Liste des réclamations (admin/prof : toutes ; étudiant : les siennes)",

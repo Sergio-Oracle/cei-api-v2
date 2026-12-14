@@ -1514,6 +1514,40 @@ class StaffAuditLog(Base):
     __table_args__ = (Index('ix_staff_audit_user_time', 'user_id', 'created_at'),)
 
 
+class PlatformFeedback(Base):
+    """Message d'un utilisateur à l'équipe de la plateforme (suggestion, demande d'amélioration, problème, question).
+    Reçu par les administrateurs (boîte de réception : routes/feedback.py) ; la réponse est visible de l'auteur."""
+    __tablename__ = 'platform_feedback'
+
+    id           = Column(Integer, primary_key=True)
+    created_at   = Column(DateTime, default=datetime.utcnow, index=True)
+    user_id      = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), index=True, nullable=True)
+    name         = Column(String(150), nullable=False)       # copie du nom/e-mail/rôle au moment de l'envoi : le message reste lisible si le compte change
+    email        = Column(String(200))
+    role         = Column(String(30))
+    category     = Column(String(20), nullable=False, default='suggestion', index=True)   # suggestion | demande | probleme | autre
+    subject      = Column(String(200))
+    message      = Column(Text, nullable=False)
+    page         = Column(String(300))                       # page d'où le message a été écrit (aide au traitement)
+    status       = Column(String(20), nullable=False, default='new', index=True)          # new | in_progress | done | declined
+    read_at      = Column(DateTime)                          # première ouverture par un administrateur
+    response     = Column(Text)
+    responded_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    responded_at = Column(DateTime)
+
+    def to_dict(self, admin=False):
+        d = {
+            'id': self.id, 'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None,
+            'category': self.category, 'subject': self.subject, 'message': self.message,
+            'status': self.status, 'response': self.response,
+            'responded_at': self.responded_at.isoformat() + 'Z' if self.responded_at else None,
+        }
+        if admin:
+            d.update({'user_id': self.user_id, 'name': self.name, 'email': self.email, 'role': self.role, 'page': self.page,
+                      'read': bool(self.read_at)})
+        return d
+
+
 class StaffAuditViewer(Base):
     """Personnes à qui le propriétaire a donné accès au journal d'activité (services/audit.py)."""
     __tablename__ = 'staff_audit_viewers'

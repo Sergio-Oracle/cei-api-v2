@@ -141,6 +141,7 @@ from routes.tech_test      import tech_test_bp;       app.register_blueprint(tec
 from routes.audit          import audit_bp;           app.register_blueprint(audit_bp)
 from routes.staff_chat     import staff_chat_bp;      app.register_blueprint(staff_chat_bp)   # messagerie du personnel d'un examen
 from routes.code_run       import code_run_bp;        app.register_blueprint(code_run_bp)     # questions de code : tests visibles côté étudiant, exécution des tests par l enseignant (dans le navigateur)
+from routes.feedback       import feedback_bp;        app.register_blueprint(feedback_bp)     # messages des utilisateurs à l'équipe (suggestions, demandes) + boîte de réception admin
 from services import subject_normalizer as _subject_normalizer;  _subject_normalizer.install()   # sujets de PDF : tableaux Vrai/Faux lus, numérotation continue
 from services import audit as _audit;  _audit.install(app)   # journal d'activité des comptes à privilèges (discret)
 from routes.transcripts    import transcripts_bp;     app.register_blueprint(transcripts_bp)

@@ -3,12 +3,16 @@
 Utilisateur (tout compte connecté) :
   POST /api/feedback             {category, subject?, message, page?}   envoie un message (limité : 5 par heure)
   GET  /api/feedback/mine        mes messages et les réponses reçues
+Visiteur sans compte (formulaire de la page d'accueil) :
+  POST /api/feedback/public      {name, email, subject?, message, website?, elapsed_ms?}   5 par heure et 15 par jour et par adresse IP
 Administrateur (boîte de réception) :
   GET    /api/admin/feedback        ?status=&category=&q=&page=&per_page=   liste + compteurs
   PUT    /api/admin/feedback/<id>   {status?, response?}   prise en compte / réponse (l'auteur est notifié)
   DELETE /api/admin/feedback/<id>
 """
-from datetime import datetime
+import re
+import threading
+from datetime import datetime, timedelta
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import func, or_
@@ -23,6 +27,10 @@ CATEGORIES = ('suggestion', 'demande', 'probleme', 'autre')
 CATEGORY_LABELS = {'suggestion': 'Suggestion', 'demande': 'Demande', 'probleme': 'Problème', 'autre': 'Autre'}
 STATUSES = ('new', 'in_progress', 'done', 'declined')
 MAX_SUBJECT, MAX_MESSAGE, MIN_MESSAGE, MAX_RESPONSE = 200, 3000, 10, 3000
+PUBLIC_LIMIT = '5 per hour; 15 per day'      # par adresse IP (un centre entier peut partager la sienne : on reste large)
+PUBLIC_DAILY_CAP = 300                       # plafond global par 24 h : un envoi massif réparti sur beaucoup d'adresses ne noie pas la boîte de réception
+MIN_FILL_SECONDS = 3                         # un humain ne remplit pas le formulaire en moins de 3 s
+_EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}$')
 
 
 def _is_admin(user) -> bool:
@@ -68,6 +76,55 @@ def feedback_send():
     except Exception as exc:
         print(f'[feedback] notification administrateurs impossible : {exc}')
     return jsonify({'message': 'Message envoyé. Merci !', 'feedback': out}), 201
+
+
+@feedback_bp.route('/api/feedback/public', methods=['POST'])
+@limiter.limit(PUBLIC_LIMIT)
+def feedback_public():
+    """Formulaire public (sans compte). Anti-spam : limite par IP, plafond global, champ piège « website » (invisible pour un humain), délai de remplissage,
+    doublon d'un même e-mail refusé en silence. Un robot reçoit la même réponse qu'un humain : il ne sait pas pourquoi son envoi est ignoré."""
+    data = request.get_json(silent=True) or {}
+    name = _clean(data.get('name'), 150)
+    email = str(data.get('email') or '').strip()[:200]
+    message = str(data.get('message') or '').strip()
+    if len(name) < 2:
+        return jsonify({'error': 'Indiquez votre nom complet.'}), 400
+    if not _EMAIL_RE.match(email):
+        return jsonify({'error': 'Indiquez une adresse e-mail valide.'}), 400
+    if len(message) < MIN_MESSAGE:
+        return jsonify({'error': f"Écrivez un message d'au moins {MIN_MESSAGE} caractères."}), 400
+    if len(message) > MAX_MESSAGE:
+        return jsonify({'error': f'Message trop long ({MAX_MESSAGE} caractères au maximum).'}), 400
+    ok = {'message': 'Message envoyé. Merci, nous vous répondrons à votre adresse e-mail si nécessaire.'}
+    try:
+        too_fast = float(data.get('elapsed_ms') or 0) < MIN_FILL_SECONDS * 1000
+    except (TypeError, ValueError):
+        too_fast = True
+    if data.get('website') or too_fast:                       # robot : succès apparent, rien n'est enregistré
+        return jsonify(ok), 201
+    session = get_session()
+    try:
+        since = datetime.utcnow() - timedelta(hours=24)
+        day = session.query(func.count()).select_from(PlatformFeedback).filter(
+            PlatformFeedback.user_id.is_(None), PlatformFeedback.created_at >= since).scalar()
+        if day >= PUBLIC_DAILY_CAP:
+            return jsonify({'error': 'Trop de messages reçus aujourd\'hui. Réessayez demain.'}), 429
+        if session.query(PlatformFeedback.id).filter(PlatformFeedback.user_id.is_(None), PlatformFeedback.email == email,
+                                                     PlatformFeedback.message == message, PlatformFeedback.created_at >= since).first():
+            return jsonify(ok), 201
+        row = PlatformFeedback(user_id=None, name=name, email=email.lower(), role='visiteur', category='demande',
+                               subject=_clean(data.get('subject'), MAX_SUBJECT) or None, message=message, page='/', status='new')
+        session.add(row)
+        session.commit()
+        title = row.subject or message[:60]
+    finally:
+        session.close()
+    try:
+        from notif_bus import notify_admins
+        notify_admins('feedback_new', 'Nouveau message (visiteur)', f'{name} : {title}')
+    except Exception as exc:
+        print(f'[feedback] notification administrateurs impossible : {exc}')
+    return jsonify(ok), 201
 
 
 @feedback_bp.route('/api/feedback/mine', methods=['GET'])
@@ -155,6 +212,7 @@ def feedback_admin_update(fid):
                 row.response, row.responded_by, row.responded_at = None, None, None
         session.commit()
         out, author, title = row.to_dict(admin=True), row.user_id, row.subject or row.message[:50]
+        visitor = (row.name, row.email, row.message, row.response) if (not row.user_id and row.email and notify == 'response') else None
     finally:
         session.close()
     if notify and author:                                  # l'auteur voit la suite donnée à son message
@@ -166,7 +224,22 @@ def feedback_admin_update(fid):
                 notify_user(author, 'feedback_status', 'Votre message a été pris en compte', f'« {title} » : le statut a changé.')
         except Exception as exc:
             print(f'[feedback] notification de l\'auteur impossible : {exc}')
+    if visitor:                                            # visiteur sans compte : la réponse part par e-mail (en arrière-plan, un échec n'annule rien)
+        threading.Thread(target=_mail_visitor, args=(title,) + visitor, daemon=True).start()
     return jsonify({'feedback': out})
+
+
+def _mail_visitor(title, name, email, message, response):
+    try:
+        from html import escape
+        from utils import send_email
+        body = ('<p>Bonjour %s,</p><p>Voici la réponse de l\'équipe du Centre d\'Examen Intelligent à votre message :</p>'
+                '<blockquote style="border-left:3px solid #ccc;margin:0;padding-left:12px;color:#555">%s</blockquote>'
+                '<p style="white-space:pre-wrap">%s</p><p>Cordialement,<br>L\'équipe CEI</p>') % (
+            escape(name), escape(message).replace('\n', '<br>'), escape(response))
+        send_email(email, 'Réponse à votre message — CEI', body)
+    except Exception as exc:
+        print(f'[feedback] e-mail de réponse au visiteur impossible : {exc}')
 
 
 @feedback_bp.route('/api/admin/feedback/<int:fid>', methods=['DELETE'])

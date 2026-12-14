@@ -12,6 +12,9 @@ A.app.config['RATELIMIT_ENABLED'] = False
 try:
     from extensions import limiter; limiter.enabled = False
 except Exception: pass
+import utils as _u
+_sent = []
+_u.send_email = lambda to, subj, html, *a, **k: _sent.append((to, subj, html)) or True      # jamais de vrai e-mail depuis un essai
 s = get_session()
 admin = s.query(User).filter(User.role == UserRole.ADMIN).first()
 stud = s.query(User).filter(User.role == UserRole.STUDENT).first()
@@ -45,5 +48,24 @@ r = c.get('/api/feedback/mine', headers=H(stud)); it = [i for i in r.get_json()[
 check('l\'auteur voit la réponse et le statut, pas de données admin', it['response'].startswith('Bien noté') and it['status'] == 'in_progress' and 'email' not in it)
 s.refresh(row); check('message marqué lu', row.read_at is not None)
 r = c.delete(f'/api/admin/feedback/{fid}', headers=H(admin)); check('admin : suppression', r.status_code == 200 and s.query(PlatformFeedback).count() == before)
+# ── visiteur sans compte ──
+import time
+P = '/api/feedback/public'
+good = {'name': 'Awa Diop', 'email': 'awa.diop@example.com', 'subject': 'Besoin', 'message': 'Pouvez-vous organiser une formation pour notre école ?', 'elapsed_ms': 9000}
+n0 = s.query(PlatformFeedback).count()
+r = c.post(P, json={**good, 'name': ''}); check('visiteur : nom manquant refusé (400)', r.status_code == 400)
+r = c.post(P, json={**good, 'email': 'pas-un-mail'}); check('visiteur : e-mail invalide refusé (400)', r.status_code == 400)
+r = c.post(P, json={**good, 'message': 'court'}); check('visiteur : message trop court refusé (400)', r.status_code == 400)
+r = c.post(P, json={**good, 'website': 'http://spam'}); check('robot (champ piège) : succès apparent, rien enregistré', r.status_code == 201 and s.query(PlatformFeedback).count() == n0)
+r = c.post(P, json={**good, 'elapsed_ms': 500}); check('robot (trop rapide) : succès apparent, rien enregistré', r.status_code == 201 and s.query(PlatformFeedback).count() == n0)
+r = c.post(P, json=good); s.expire_all()
+check('visiteur : message enregistré (201) sans compte', r.status_code == 201 and s.query(PlatformFeedback).count() == n0 + 1)
+r = c.post(P, json=good); s.expire_all(); check('même message du même e-mail : une seule ligne', r.status_code == 201 and s.query(PlatformFeedback).count() == n0 + 1)
+vrow = s.query(PlatformFeedback).filter(PlatformFeedback.email == 'awa.diop@example.com').order_by(PlatformFeedback.id.desc()).first()
+check('ligne visiteur : rôle visiteur, pas de compte, statut new', vrow.role == 'visiteur' and vrow.user_id is None and vrow.status == 'new')
+r = c.put(f'/api/admin/feedback/{vrow.id}', json={'status': 'done', 'response': 'Oui, écrivez-nous pour fixer une date.'}, headers=H(admin))
+time.sleep(0.5)
+check('réponse à un visiteur : e-mail envoyé à son adresse', r.status_code == 200 and len(_sent) == 1 and _sent[0][0] == 'awa.diop@example.com' and 'fixer une date' in _sent[0][2])
+s.delete(vrow); s.commit()
 s.close()
 print(f'{ok}/{ok + bad} vérifications réussies'); sys.exit(1 if bad else 0)

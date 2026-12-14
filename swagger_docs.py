@@ -4002,6 +4002,21 @@ OPENAPI_SPEC = {
                 "responses": {"201": {"description": "Message enregistré"}, "400": {"description": "Message trop court ou trop long"}, "429": {"description": "Limite d'envoi atteinte"}}
             }
         },
+        "/api/feedback/public": {
+            "post": {
+                "tags": ["Messages à l'équipe"], "summary": "Formulaire public de la page d'accueil (visiteur SANS compte)",
+                "description": "Sans authentification. Limité à 5 par heure et 15 par jour et par adresse IP, plafond global de 300 par 24 h. Anti-spam : champ piège « website » (doit rester vide) et « elapsed_ms » (durée de remplissage, ≥ 3000) — un envoi de robot reçoit un succès apparent mais n'est pas enregistré. Si l'administrateur répond, la réponse part par e-mail.",
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                    "type": "object", "required": ["name", "email", "message"],
+                    "properties": {
+                        "name": {"type": "string"}, "email": {"type": "string", "format": "email"},
+                        "subject": {"type": "string", "maxLength": 200}, "message": {"type": "string", "minLength": 10, "maxLength": 3000},
+                        "website": {"type": "string", "description": "Champ piège : toujours vide"}, "elapsed_ms": {"type": "integer"}
+                    }
+                }}}},
+                "responses": {"201": {"description": "Message enregistré (ou ignoré s'il vient d'un robot)"}, "400": {"description": "Nom, e-mail ou message invalide"}, "429": {"description": "Limite atteinte"}}
+            }
+        },
         "/api/feedback/mine": {
             "get": {"tags": ["Messages à l'équipe"], "summary": "Mes messages et les réponses reçues",
                     "responses": {"200": {"description": "{items: [...]}"}}}

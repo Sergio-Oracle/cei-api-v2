@@ -4010,6 +4010,7 @@ OPENAPI_SPEC = {
                     "type": "object", "required": ["name", "email", "message"],
                     "properties": {
                         "name": {"type": "string"}, "email": {"type": "string", "format": "email"},
+                        "category": {"type": "string", "enum": ["suggestion", "demande", "probleme", "autre"], "description": "Type de message (défaut : demande)"},
                         "subject": {"type": "string", "maxLength": 200}, "message": {"type": "string", "minLength": 10, "maxLength": 3000},
                         "website": {"type": "string", "description": "Champ piège : toujours vide"}, "elapsed_ms": {"type": "integer"}
                     }

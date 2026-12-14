@@ -4,7 +4,7 @@ Utilisateur (tout compte connecté) :
   POST /api/feedback             {category, subject?, message, page?}   envoie un message (limité : 5 par heure)
   GET  /api/feedback/mine        mes messages et les réponses reçues
 Visiteur sans compte (formulaire de la page d'accueil) :
-  POST /api/feedback/public      {name, email, subject?, message, website?, elapsed_ms?}   20 par heure et 60 par jour et par adresse IP
+  POST /api/feedback/public      {name, email, category?, subject?, message, website?, elapsed_ms?}   20 par heure et 60 par jour et par adresse IP
 Administrateur (boîte de réception) :
   GET    /api/admin/feedback        ?status=&category=&q=&page=&per_page=   liste + compteurs
   PUT    /api/admin/feedback/<id>   {status?, response?}   prise en compte / réponse (l'auteur est notifié)
@@ -96,6 +96,9 @@ def feedback_public():
         return jsonify({'error': f"Écrivez un message d'au moins {MIN_MESSAGE} caractères."}), 400
     if len(message) > MAX_MESSAGE:
         return jsonify({'error': f'Message trop long ({MAX_MESSAGE} caractères au maximum).'}), 400
+    category = str(data.get('category') or 'demande').lower()
+    if category not in CATEGORIES:
+        category = 'demande'
     ok = {'message': 'Message envoyé. Merci, nous vous répondrons à votre adresse e-mail si nécessaire.'}
     try:
         too_fast = float(data.get('elapsed_ms') or 0) < MIN_FILL_SECONDS * 1000
@@ -113,7 +116,7 @@ def feedback_public():
         if session.query(PlatformFeedback.id).filter(PlatformFeedback.user_id.is_(None), PlatformFeedback.email == email,
                                                      PlatformFeedback.message == message, PlatformFeedback.created_at >= since).first():
             return jsonify(ok), 201
-        row = PlatformFeedback(user_id=None, name=name, email=email.lower(), role='visiteur', category='demande',
+        row = PlatformFeedback(user_id=None, name=name, email=email.lower(), role='visiteur', category=category,
                                subject=_clean(data.get('subject'), MAX_SUBJECT) or None, message=message, page='/', status='new')
         session.add(row)
         session.commit()

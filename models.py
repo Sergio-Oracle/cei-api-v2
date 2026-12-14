@@ -42,10 +42,6 @@ class ReclamationStatus(enum.Enum):
     RESOLVED  = "resolved"
     REJECTED  = "rejected"
 
-class ExampleLabel(enum.Enum):
-    BEST    = "best"     # meilleure copie
-    IMPROVE = "improve"  # copie à améliorer
-
 # MODÈLES POUR LA MAQUETTE PÉDAGOGIQUE
 class Pole(Base):
     """Pôle académique UNCHK (STN, LSHE, SEJA)"""
@@ -608,61 +604,6 @@ class Reclamation(Base):
             'responder_name': self.responder.full_name if self.responder else None,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None
-        }
-
-
-class RestitutionExample(Base):
-    """Copie-exemple anonymisée sélectionnée par l'enseignant pour une séance
-    de restitution collective (Retour Recteur — note de sensibilisation) :
-    'meilleure copie' ou 'copie à améliorer', partagée au groupe une fois
-    publiée. Instantané indépendant de la copie/tentative d'origine (le
-    contenu anonymisé ne change pas si la copie source est modifiée après
-    coup), même logique de publication contrôlée que StudentPaper/OnlineExam."""
-    __tablename__ = 'restitution_examples'
-
-    id = Column(Integer, primary_key=True)
-    paper_id = Column(Integer, ForeignKey('student_papers.id'), nullable=True)
-    attempt_id = Column(Integer, ForeignKey('exam_attempts.id'), nullable=True)
-    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)
-
-    label = Column(SQLEnum(ExampleLabel), nullable=False)
-    anonymized_content = Column(Text, nullable=False)
-    anonymized_feedback = Column(Text)
-    score = Column(Float)
-    max_score = Column(Float, default=20)
-
-    is_published = Column(Boolean, default=False)
-    created_by_id = Column(Integer, ForeignKey('users.id'), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    published_at = Column(DateTime)
-
-    paper     = relationship('StudentPaper', foreign_keys=[paper_id])
-    attempt   = relationship('ExamAttempt', foreign_keys=[attempt_id])
-    subject   = relationship('Subject', foreign_keys=[subject_id])
-    creator   = relationship('User', foreign_keys=[created_by_id])
-
-    def to_dict(self):
-        subj_title = None
-        if self.subject:
-            subj_title = self.subject.title
-        elif self.attempt and self.attempt.exam:
-            subj_title = self.attempt.exam.title
-        return {
-            'id': self.id,
-            'paper_id': self.paper_id,
-            'attempt_id': self.attempt_id,
-            'subject_id': self.subject_id,
-            'subject_title': subj_title,
-            'label': self.label.value,
-            'anonymized_content': self.anonymized_content,
-            'anonymized_feedback': self.anonymized_feedback,
-            'score': self.score,
-            'max_score': self.max_score,
-            'is_published': self.is_published,
-            'created_by_id': self.created_by_id,
-            'creator_name': self.creator.full_name if self.creator else None,
-            'created_at': self.created_at.isoformat() if self.created_at else None,
-            'published_at': self.published_at.isoformat() if self.published_at else None,
         }
 
 

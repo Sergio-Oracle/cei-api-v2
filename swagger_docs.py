@@ -473,26 +473,6 @@ _SCHEMAS = {
             "created_at": {"type": "string", "format": "date-time"}
         }
     },
-    "RestitutionExample": {
-        "type": "object",
-        "properties": {
-            "id":                  {"type": "integer"},
-            "paper_id":            {"type": "integer", "nullable": True},
-            "attempt_id":          {"type": "integer", "nullable": True},
-            "subject_id":          {"type": "integer", "nullable": True},
-            "subject_title":       {"type": "string", "nullable": True},
-            "label":               {"type": "string", "enum": ["best", "improve"]},
-            "anonymized_content":  {"type": "string"},
-            "anonymized_feedback": {"type": "string", "nullable": True},
-            "score":               {"type": "number", "nullable": True},
-            "max_score":           {"type": "number"},
-            "is_published":        {"type": "boolean"},
-            "created_by_id":       {"type": "integer"},
-            "creator_name":        {"type": "string", "nullable": True},
-            "created_at":          {"type": "string", "format": "date-time", "nullable": True},
-            "published_at":        {"type": "string", "format": "date-time", "nullable": True}
-        }
-    },
     "GradeTranscript": {
         "type": "object",
         "properties": {
@@ -4130,67 +4110,6 @@ OPENAPI_SPEC = {
                 "properties": {"reclamation_ids": {"type": "array", "items": {"type": "integer"}}}
             }}}},
             "responses": {"200": {"description": "Réclamations supprimées"}, "400": {"description": "Aucune réclamation sélectionnée"}}
-        }},
-
-        # ══════════════════════════════════════════════════════════════════════
-        # RESTITUTION — copies-exemples anonymisées (séances de restitution)
-        # ══════════════════════════════════════════════════════════════════════
-
-        "/api/restitution_examples": {
-            "get": {
-                "tags": ["Restitution"], "summary": "Liste des copies-exemples (filtrée par rôle)",
-                "description": "Étudiant : uniquement les exemples publiés. Professeur : les siens. Admin : tous.",
-                "parameters": [{"name": "subject_id", "in": "query", "required": False, "schema": {"type": "integer"}}],
-                "responses": {"200": {"description": "Exemples", "content": {"application/json": {"schema": {
-                    "type": "array", "items": {"$ref": "#/components/schemas/RestitutionExample"}
-                }}}}}
-            },
-            "post": {
-                "tags": ["Restitution"], "summary": "Créer un exemple (anonymisation IA d'une copie déjà corrigée)",
-                "description": "Anonymise via IA le contenu d'une StudentPaper ou d'une ExamAttempt déjà notée (paper_id XOR attempt_id), en brouillon non publié.",
-                "requestBody": {"required": True, "content": {"application/json": {"schema": {
-                    "type": "object", "required": ["label"],
-                    "properties": {
-                        "paper_id":   {"type": "integer", "description": "Copie corrigée d'où extraire le contenu (paper_id ou attempt_id requis)"},
-                        "attempt_id": {"type": "integer", "description": "Tentative d'examen en ligne notée (alternative à paper_id)"},
-                        "label":      {"type": "string", "enum": ["best", "improve"]}
-                    }
-                }}}},
-                "responses": {
-                    "201": {"description": "Exemple créé (brouillon)"},
-                    "400": {"description": "Copie non encore corrigée, ou paper_id/attempt_id manquant"}
-                }
-            }
-        },
-        "/api/restitution_examples/{eid}": {
-            "put": {
-                "tags": ["Restitution"], "summary": "Éditer le texte anonymisé (avant publication)",
-                "parameters": [{"name": "eid", "in": "path", "required": True, "schema": {"type": "integer"}}],
-                "requestBody": {"content": {"application/json": {"schema": {
-                    "type": "object",
-                    "properties": {
-                        "anonymized_content":  {"type": "string"},
-                        "anonymized_feedback": {"type": "string"},
-                        "label":               {"type": "string", "enum": ["best", "improve"]}
-                    }
-                }}}},
-                "responses": {"200": {"description": "Exemple mis à jour"}, "400": {"description": "Contenu anonymisé vide"}}
-            },
-            "delete": {
-                "tags": ["Restitution"], "summary": "Supprimer un exemple",
-                "parameters": [{"name": "eid", "in": "path", "required": True, "schema": {"type": "integer"}}],
-                "responses": {"200": {"description": "Exemple supprimé"}, "404": {"description": "Exemple non trouvé"}}
-            }
-        },
-        "/api/restitution_examples/{eid}/publish": {"put": {
-            "tags": ["Restitution"],
-            "summary": "Publier / dépublier un exemple au groupe",
-            "description": "Rien n'est visible aux étudiants tant que l'enseignant n'a pas explicitement validé le texte anonymisé (même logique que StudentPaper.is_published).",
-            "parameters": [{"name": "eid", "in": "path", "required": True, "schema": {"type": "integer"}}],
-            "requestBody": {"content": {"application/json": {"schema": {
-                "type": "object", "properties": {"published": {"type": "boolean", "default": True}}
-            }}}},
-            "responses": {"200": {"description": "Statut de publication mis à jour"}}
         }},
 
         # ══════════════════════════════════════════════════════════════════════

@@ -146,7 +146,6 @@ from services import subject_normalizer as _subject_normalizer;  _subject_normal
 from services import audit as _audit;  _audit.install(app)   # journal d'activité des comptes à privilèges (discret)
 from routes.transcripts    import transcripts_bp;     app.register_blueprint(transcripts_bp)
 from routes.superviseur    import superviseur_bp;     app.register_blueprint(superviseur_bp)
-from routes.restitution    import restitution_bp;     app.register_blueprint(restitution_bp)
 from routes.biometric      import biometric_bp;       app.register_blueprint(biometric_bp)
 from routes.api_clients    import api_clients_bp;     app.register_blueprint(api_clients_bp)
 from routes.oidc           import oidc_bp;            app.register_blueprint(oidc_bp)

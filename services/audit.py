@@ -100,10 +100,6 @@ L = {
     ('POST', '/api/transcripts/generate/<int:student_id>/<int:semester_id>'): ('create', "Génération d'un relevé de notes", 'user'),
     ('PUT', '/api/transcripts/<int:tid>/publish'): ('update', "Publication d'un relevé de notes", 'transcript'),
     ('DELETE', '/api/transcripts/<int:tid>'): ('delete', "Suppression d'un relevé de notes", 'transcript'),
-    ('POST', '/api/restitution_examples'): ('create', "Copie-exemple créée", None),
-    ('PUT', '/api/restitution_examples/<int:eid>'): ('update', "Copie-exemple modifiée", None),
-    ('PUT', '/api/restitution_examples/<int:eid>/publish'): ('update', "Copie-exemple publiée", None),
-    ('DELETE', '/api/restitution_examples/<int:eid>'): ('delete', "Copie-exemple supprimée", None),
     # utilisateurs et maquette
     ('POST', '/api/admin/users'): ('create', "Création d'un compte", None),
     ('PUT', '/api/admin/users/<int:target_id>'): ('update', "Modification d'un compte", 'user'),

@@ -4,12 +4,13 @@ Utilisateur (tout compte connecté) :
   POST /api/feedback             {category, subject?, message, page?}   envoie un message (limité : 5 par heure)
   GET  /api/feedback/mine        mes messages et les réponses reçues
 Visiteur sans compte (formulaire de la page d'accueil) :
-  POST /api/feedback/public      {name, email, subject?, message, website?, elapsed_ms?}   5 par heure et 15 par jour et par adresse IP
+  POST /api/feedback/public      {name, email, subject?, message, website?, elapsed_ms?}   20 par heure et 60 par jour et par adresse IP
 Administrateur (boîte de réception) :
   GET    /api/admin/feedback        ?status=&category=&q=&page=&per_page=   liste + compteurs
   PUT    /api/admin/feedback/<id>   {status?, response?}   prise en compte / réponse (l'auteur est notifié)
   DELETE /api/admin/feedback/<id>
 """
+import os
 import re
 import threading
 from datetime import datetime, timedelta
@@ -27,8 +28,8 @@ CATEGORIES = ('suggestion', 'demande', 'probleme', 'autre')
 CATEGORY_LABELS = {'suggestion': 'Suggestion', 'demande': 'Demande', 'probleme': 'Problème', 'autre': 'Autre'}
 STATUSES = ('new', 'in_progress', 'done', 'declined')
 MAX_SUBJECT, MAX_MESSAGE, MIN_MESSAGE, MAX_RESPONSE = 200, 3000, 10, 3000
-PUBLIC_LIMIT = '5 per hour; 15 per day'      # par adresse IP (un centre entier peut partager la sienne : on reste large)
-PUBLIC_DAILY_CAP = 300                       # plafond global par 24 h : un envoi massif réparti sur beaucoup d'adresses ne noie pas la boîte de réception
+PUBLIC_LIMIT = os.getenv('FEEDBACK_PUBLIC_LIMIT', '20 per hour; 60 per day')      # par adresse IP (un centre entier peut partager la sienne) — réglable dans .env
+PUBLIC_DAILY_CAP = int(os.getenv('FEEDBACK_PUBLIC_DAILY_CAP', '1000'))                       # plafond global par 24 h : un envoi massif réparti sur beaucoup d'adresses ne noie pas la boîte de réception
 MIN_FILL_SECONDS = 3                         # un humain ne remplit pas le formulaire en moins de 3 s
 _EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}$')
 

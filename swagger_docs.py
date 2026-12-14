@@ -4005,7 +4005,7 @@ OPENAPI_SPEC = {
         "/api/feedback/public": {
             "post": {
                 "tags": ["Messages à l'équipe"], "summary": "Formulaire public de la page d'accueil (visiteur SANS compte)",
-                "description": "Sans authentification. Limité à 5 par heure et 15 par jour et par adresse IP, plafond global de 300 par 24 h. Anti-spam : champ piège « website » (doit rester vide) et « elapsed_ms » (durée de remplissage, ≥ 3000) — un envoi de robot reçoit un succès apparent mais n'est pas enregistré. Si l'administrateur répond, la réponse part par e-mail.",
+                "description": "Sans authentification. Limité à 20 par heure et 60 par jour et par adresse IP, plafond global de 1000 par 24 h (réglable : FEEDBACK_PUBLIC_LIMIT, FEEDBACK_PUBLIC_DAILY_CAP). Anti-spam : champ piège « website » (doit rester vide) et « elapsed_ms » (durée de remplissage, ≥ 3000) — un envoi de robot reçoit un succès apparent mais n'est pas enregistré. Si l'administrateur répond, la réponse part par e-mail.",
                 "requestBody": {"required": True, "content": {"application/json": {"schema": {
                     "type": "object", "required": ["name", "email", "message"],
                     "properties": {

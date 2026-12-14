@@ -1,7 +1,8 @@
 """Messages des utilisateurs à l'équipe de la plateforme (suggestions, demandes d'amélioration, problèmes, questions).
 
 Utilisateur (tout compte connecté) :
-  POST /api/feedback             {category, subject?, message, page?}   envoie un message (limité : 5 par heure)
+  POST /api/feedback             {category, subject?, message, page?}   envoie un message (limité : 5 par heure) ; en multipart, jusqu'à 3 images « files »
+  GET  /api/feedback/attachments/<id>   une capture jointe (son auteur et les administrateurs seulement)
   GET  /api/feedback/mine        mes messages et les réponses reçues
 Visiteur sans compte (formulaire de la page d'accueil) :
   POST /api/feedback/public      {name, email, category?, subject?, message, website?, elapsed_ms?}   20 par heure et 60 par jour et par adresse IP
@@ -10,17 +11,18 @@ Administrateur (boîte de réception) :
   PUT    /api/admin/feedback/<id>   {status?, response?}   prise en compte / réponse (l'auteur est notifié)
   DELETE /api/admin/feedback/<id>
 """
+import io
 import os
 import re
 import threading
 from datetime import datetime, timedelta
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 from sqlalchemy import func, or_
 
 from auth_paseto import get_current_user_id, paseto_required
 from extensions import limiter
-from models import PlatformFeedback, User, UserRole, get_session
+from models import PlatformFeedback, PlatformFeedbackAttachment, User, UserRole, get_session
 
 feedback_bp = Blueprint('feedback', __name__)
 
@@ -31,6 +33,10 @@ MAX_SUBJECT, MAX_MESSAGE, MIN_MESSAGE, MAX_RESPONSE = 200, 3000, 10, 3000
 PUBLIC_LIMIT = os.getenv('FEEDBACK_PUBLIC_LIMIT', '20 per hour; 60 per day')      # par adresse IP (un centre entier peut partager la sienne) — réglable dans .env
 PUBLIC_DAILY_CAP = int(os.getenv('FEEDBACK_PUBLIC_DAILY_CAP', '1000'))                       # plafond global par 24 h : un envoi massif réparti sur beaucoup d'adresses ne noie pas la boîte de réception
 MIN_FILL_SECONDS = 3                         # un humain ne remplit pas le formulaire en moins de 3 s
+MAX_IMAGES = 3                               # captures jointes par message
+MAX_IMAGE_BYTES = 8 * 1024 * 1024            # taille de l'image envoyée (avant réduction)
+MAX_IMAGE_PIXELS = 40_000_000                # refuse les images « bombes » avant de les décoder
+IMAGE_SIDE = 1920                            # plus grand côté conservé
 _EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}$')
 
 
@@ -42,11 +48,60 @@ def _clean(value, limit):
     return ' '.join(str(value or '').split())[:limit]
 
 
+def _process_image(storage):
+    """Vérifie réellement que le fichier est une image (PNG, JPEG, WebP, GIF), la réduit et la ré-encode : on ne stocke jamais les octets envoyés par l'utilisateur.
+    Retourne (octets, type MIME, largeur, hauteur, nom) ou lève ValueError avec un message lisible."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    name = os.path.basename(str(storage.filename or 'capture'))[:120] or 'capture'
+    raw = storage.read(MAX_IMAGE_BYTES + 1)
+    if not raw:
+        raise ValueError(f'« {name} » est vide.')
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise ValueError(f'« {name} » dépasse {MAX_IMAGE_BYTES // (1024 * 1024)} Mo.')
+    try:
+        probe = Image.open(io.BytesIO(raw))
+        if probe.format not in ('PNG', 'JPEG', 'WEBP', 'GIF'):
+            raise ValueError(f'« {name} » n\'est pas une image PNG, JPEG ou WebP.')
+        if probe.size[0] * probe.size[1] > MAX_IMAGE_PIXELS:
+            raise ValueError(f'« {name} » est trop grande en pixels.')
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+        img.load()
+    except ValueError:
+        raise
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise ValueError(f'« {name} » n\'est pas une image lisible.')
+    img.thumbnail((IMAGE_SIDE, IMAGE_SIDE))
+    has_alpha = img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info)
+    out = io.BytesIO()
+    if has_alpha:
+        img.convert('RGBA').save(out, 'PNG', optimize=True)
+        mime = 'image/png'
+    else:
+        rgb = img.convert('RGB')
+        rgb.save(out, 'PNG', optimize=True)                     # une capture d'écran (texte) reste nette en PNG
+        mime = 'image/png'
+        if out.tell() > 1_500_000:                              # photo ou écran très chargé : JPEG, bien plus léger
+            out = io.BytesIO()
+            rgb.save(out, 'JPEG', quality=85, optimize=True)
+            mime = 'image/jpeg'
+    return out.getvalue(), mime, img.size[0], img.size[1], name
+
+
 @feedback_bp.route('/api/feedback', methods=['POST'])
 @paseto_required
 @limiter.limit('5 per hour; 20 per day', key_func=lambda: f'feedback:{get_current_user_id()}')
 def feedback_send():
-    data = request.get_json(silent=True) or {}
+    multipart = (request.mimetype or '') == 'multipart/form-data'
+    data = request.form if multipart else (request.get_json(silent=True) or {})
+    images = []
+    if multipart:
+        files = [f for f in request.files.getlist('files') if f and f.filename]
+        if len(files) > MAX_IMAGES:
+            return jsonify({'error': f'{MAX_IMAGES} images au maximum par message.'}), 400
+        try:
+            images = [_process_image(f) for f in files]
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
     message = str(data.get('message') or '').strip()
     if len(message) < MIN_MESSAGE:
         return jsonify({'error': f'Écrivez un message d\'au moins {MIN_MESSAGE} caractères.'}), 400
@@ -64,6 +119,8 @@ def feedback_send():
             user_id=user.id, name=user.full_name, email=user.email, role=user.role.value, category=category,
             subject=_clean(data.get('subject'), MAX_SUBJECT) or None, message=message,
             page=_clean(data.get('page'), 300) or None, status='new')
+        for data_b, mime, w, h, fname in images:
+            row.attachments.append(PlatformFeedbackAttachment(filename=fname, content_type=mime, size=len(data_b), width=w, height=h, data=data_b))
         session.add(row)
         session.commit()
         out = row.to_dict()
@@ -73,7 +130,7 @@ def feedback_send():
         session.close()
     try:                                                    # les administrateurs sont prévenus (cloche) ; un échec ne bloque jamais l'envoi
         from notif_bus import notify_admins
-        notify_admins('feedback_new', f'Nouveau message ({label})', f'{who} : {title}')
+        notify_admins('feedback_new', f'Nouveau message ({label})', f'{who} : {title}' + (f' — {len(images)} image(s) jointe(s)' if images else ''))
     except Exception as exc:
         print(f'[feedback] notification administrateurs impossible : {exc}')
     return jsonify({'message': 'Message envoyé. Merci !', 'feedback': out}), 201
@@ -129,6 +186,26 @@ def feedback_public():
     except Exception as exc:
         print(f'[feedback] notification administrateurs impossible : {exc}')
     return jsonify(ok), 201
+
+
+@feedback_bp.route('/api/feedback/attachments/<int:aid>', methods=['GET'])
+@paseto_required
+def feedback_attachment(aid):
+    """Une capture jointe : visible de l'auteur du message et des administrateurs, jamais d'un autre compte."""
+    session = get_session()
+    try:
+        att = session.get(PlatformFeedbackAttachment, aid)
+        row = session.get(PlatformFeedback, att.feedback_id) if att else None
+        user = session.get(User, get_current_user_id())
+        if not att or not row or not user or not (_is_admin(user) or row.user_id == user.id):
+            return jsonify({'error': 'Image introuvable'}), 404
+        resp = Response(att.data, mimetype=att.content_type)
+        resp.headers['Cache-Control'] = 'private, max-age=3600'
+        resp.headers['X-Content-Type-Options'] = 'nosniff'
+        resp.headers['Content-Disposition'] = 'inline'
+        return resp
+    finally:
+        session.close()
 
 
 @feedback_bp.route('/api/feedback/mine', methods=['GET'])

@@ -3969,7 +3969,7 @@ OPENAPI_SPEC = {
         "/api/feedback": {
             "post": {
                 "tags": ["Messages à l'équipe"], "summary": "Envoyer une suggestion / demande / problème à l'équipe de la plateforme (tout compte connecté)",
-                "description": "Limité à 5 messages par heure et 20 par jour et par compte. Les administrateurs sont notifiés.",
+                "description": "Limité à 5 messages par heure et 20 par jour et par compte. Les administrateurs sont notifiés. En multipart/form-data, jusqu'à 3 captures d'écran (champ « files », PNG/JPEG/WebP/GIF, 8 Mo chacune) : elles sont vérifiées, réduites (1920 px) et ré-encodées ; seuls l'auteur et les administrateurs peuvent les relire.",
                 "requestBody": {"required": True, "content": {"application/json": {"schema": {
                     "type": "object", "required": ["message"],
                     "properties": {
@@ -3978,8 +3978,21 @@ OPENAPI_SPEC = {
                         "message":  {"type": "string", "minLength": 10, "maxLength": 3000},
                         "page":     {"type": "string", "description": "Page d'où le message est écrit (facultatif)"}
                     }
+                }}, "multipart/form-data": {"schema": {
+                    "type": "object", "required": ["message"],
+                    "properties": {
+                        "category": {"type": "string"}, "subject": {"type": "string"}, "message": {"type": "string"}, "page": {"type": "string"},
+                        "files": {"type": "array", "maxItems": 3, "items": {"type": "string", "format": "binary"}}
+                    }
                 }}}},
                 "responses": {"201": {"description": "Message enregistré"}, "400": {"description": "Message trop court ou trop long"}, "429": {"description": "Limite d'envoi atteinte"}}
+            }
+        },
+        "/api/feedback/attachments/{aid}": {
+            "get": {
+                "tags": ["Messages à l'équipe"], "summary": "Une capture d'écran jointe à un message (auteur du message et administrateurs)",
+                "parameters": [{"name": "aid", "in": "path", "required": True, "schema": {"type": "integer"}}],
+                "responses": {"200": {"description": "Image (PNG ou JPEG)", "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}, "404": {"description": "Image introuvable ou non autorisée"}}
             }
         },
         "/api/feedback/public": {

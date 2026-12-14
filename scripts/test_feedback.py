@@ -6,7 +6,7 @@ sys.path.insert(0, ROOT); os.chdir(ROOT)
 from dotenv import load_dotenv; load_dotenv('.env')
 import auth_paseto; auth_paseto.init_paseto()
 from auth_paseto import create_access_token
-from models import get_session, User, UserRole, PlatformFeedback
+from models import get_session, User, UserRole, PlatformFeedback, PlatformFeedbackAttachment
 import app as A
 A.app.config['RATELIMIT_ENABLED'] = False
 try:
@@ -48,6 +48,38 @@ r = c.get('/api/feedback/mine', headers=H(stud)); it = [i for i in r.get_json()[
 check('l\'auteur voit la réponse et le statut, pas de données admin', it['response'].startswith('Bien noté') and it['status'] == 'in_progress' and 'email' not in it)
 s.refresh(row); check('message marqué lu', row.read_at is not None)
 r = c.delete(f'/api/admin/feedback/{fid}', headers=H(admin)); check('admin : suppression', r.status_code == 200 and s.query(PlatformFeedback).count() == before)
+# ── captures d'écran jointes ──
+import io
+from PIL import Image
+def png(w=300, h=200, color=(200, 30, 30)):
+    b = io.BytesIO(); Image.new('RGB', (w, h), color).save(b, 'PNG'); b.seek(0); return b
+def up(files, msg='Voici mon problème avec capture jointe.'):
+    return c.post('/api/feedback', data={'category': 'probleme', 'message': msg, 'files': files}, headers=H(stud), content_type='multipart/form-data')
+n_att = s.query(PlatformFeedbackAttachment).count()
+r = up([(png(), 'capture.png')]); j = r.get_json()
+check('envoi avec 1 image (201), pièce jointe dans la réponse', r.status_code == 201 and len(j['feedback']['attachments']) == 1)
+att = j['feedback']['attachments'][0]; afid = j['feedback']['id']
+r = c.get(f"/api/feedback/attachments/{att['id']}", headers=H(stud))
+check('l\'auteur relit son image (PNG valide, bon type, nosniff)', r.status_code == 200 and r.mimetype == 'image/png' and Image.open(io.BytesIO(r.data)).size == (300, 200) and r.headers.get('X-Content-Type-Options') == 'nosniff')
+r = c.get(f"/api/feedback/attachments/{att['id']}", headers=H(admin)); check('l\'administrateur voit l\'image', r.status_code == 200)
+r = c.get(f"/api/feedback/attachments/{att['id']}", headers=H(prof)); check('un autre compte ne peut pas la lire (404)', r.status_code == 404)
+r = c.get(f"/api/feedback/attachments/{att['id']}"); check('sans connexion refusé (401)', r.status_code == 401)
+r = c.get('/api/admin/feedback', headers=H(admin)); it = [i for i in r.get_json()['items'] if i['id'] == afid][0]
+check('la boîte admin liste la pièce jointe sans le contenu', it['attachments'][0]['id'] == att['id'] and 'data' not in it['attachments'][0])
+r = up([(io.BytesIO(b'<script>alert(1)</script>'), 'evil.png')]); check('faux fichier .png (du texte) refusé (400)', r.status_code == 400)
+r = up([(io.BytesIO(b'%PDF-1.4 test'), 'doc.pdf')]); check('PDF refusé (400)', r.status_code == 400)
+r = up([(png(), f'{i}.png') for i in range(4)]); check('plus de 3 images refusé (400)', r.status_code == 400)
+big = io.BytesIO(b'\x89PNG' + b'0' * (9 * 1024 * 1024)); r = up([(big, 'gros.png')]); check('image de plus de 8 Mo refusée (400)', r.status_code == 400)
+ex = Image.new('RGB', (100, 100), (0, 0, 255)); eb = io.BytesIO(); exif = Image.Exif(); exif[0x010E] = 'secret-gps'; ex.save(eb, 'JPEG', exif=exif); eb.seek(0)
+r = up([(eb, 'photo.jpg')]); a2 = r.get_json()['feedback']['attachments'][0]
+r2 = c.get(f"/api/feedback/attachments/{a2['id']}", headers=H(stud)); check('métadonnées EXIF retirées à l\'enregistrement', b'secret-gps' not in r2.data)
+r = up([(png(4000, 3000), 'enorme.png')]); a3 = r.get_json()['feedback']['attachments'][0]
+check('grande image réduite à 1920 px', r.status_code == 201 and max(a3['width'], a3['height']) == 1920)
+r = c.post('/api/feedback', json={'message': 'Un message simple, sans image.'}, headers=H(stud)); check('envoi JSON sans image toujours accepté', r.status_code == 201 and r.get_json()['feedback']['attachments'] == [])
+s.expire_all()
+for fb in s.query(PlatformFeedback).filter(PlatformFeedback.user_id == stud.id, PlatformFeedback.created_at > __import__('datetime').datetime.utcnow() - __import__('datetime').timedelta(minutes=10)).all():
+    c.delete(f'/api/admin/feedback/{fb.id}', headers=H(admin))
+s.expire_all(); check('suppression du message : images supprimées avec lui', s.query(PlatformFeedbackAttachment).count() == n_att)
 # ── visiteur sans compte ──
 import time
 P = '/api/feedback/public'

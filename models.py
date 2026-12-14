@@ -16,7 +16,8 @@ from sqlalchemy import (
 from datetime import timedelta, timezone, datetime
 from sqlalchemy import Index
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, relationship
+from sqlalchemy.orm import sessionmaker, relationship, deferred
+from sqlalchemy import LargeBinary as _LargeBinary
 import enum
 
 Base = declarative_base()
@@ -1475,6 +1476,8 @@ class PlatformFeedback(Base):
     response     = Column(Text)
     responded_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     responded_at = Column(DateTime)
+    attachments  = relationship('PlatformFeedbackAttachment', cascade='all, delete-orphan', lazy='selectin',
+                                order_by='PlatformFeedbackAttachment.id')
 
     def to_dict(self, admin=False):
         d = {
@@ -1482,11 +1485,32 @@ class PlatformFeedback(Base):
             'category': self.category, 'subject': self.subject, 'message': self.message,
             'status': self.status, 'response': self.response,
             'responded_at': self.responded_at.isoformat() + 'Z' if self.responded_at else None,
+            'attachments': [a.to_dict() for a in self.attachments],
         }
         if admin:
             d.update({'user_id': self.user_id, 'name': self.name, 'email': self.email, 'role': self.role, 'page': self.page,
                       'read': bool(self.read_at)})
         return d
+
+
+class PlatformFeedbackAttachment(Base):
+    """Capture d'écran jointe à un message (routes/feedback.py). L'image est revérifiée et ré-encodée à l'envoi (PNG/JPEG, taille réduite, métadonnées retirées),
+    puis stockée en base : elle disparaît avec le message et n'est servie qu'à son auteur et aux administrateurs. Le contenu n'est chargé qu'à la demande."""
+    __tablename__ = 'platform_feedback_attachments'
+
+    id           = Column(Integer, primary_key=True)
+    feedback_id  = Column(Integer, ForeignKey('platform_feedback.id', ondelete='CASCADE'), nullable=False, index=True)
+    filename     = Column(String(200))
+    content_type = Column(String(50), nullable=False)
+    size         = Column(Integer, nullable=False)
+    width        = Column(Integer)
+    height       = Column(Integer)
+    created_at   = Column(DateTime, default=datetime.utcnow)
+    data         = deferred(Column(_LargeBinary, nullable=False))
+
+    def to_dict(self):
+        return {'id': self.id, 'name': self.filename, 'size': self.size, 'content_type': self.content_type,
+                'width': self.width, 'height': self.height}
 
 
 class StaffAuditViewer(Base):

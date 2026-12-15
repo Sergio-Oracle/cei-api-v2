@@ -80,6 +80,21 @@ s.expire_all()
 for fb in s.query(PlatformFeedback).filter(PlatformFeedback.user_id == stud.id, PlatformFeedback.created_at > __import__('datetime').datetime.utcnow() - __import__('datetime').timedelta(minutes=10)).all():
     c.delete(f'/api/admin/feedback/{fb.id}', headers=H(admin))
 s.expire_all(); check('suppression du message : images supprimées avec lui', s.query(PlatformFeedbackAttachment).count() == n_att)
+# ── suppression par l'auteur + pagination « mes messages » ──
+ids = []
+for i in range(7):
+    r = c.post('/api/feedback', json={'message': f'Message de pagination numéro {i}.'}, headers=H(stud)); ids.append(r.get_json()['feedback']['id'])
+r = c.get('/api/feedback/mine?per_page=3&page=1', headers=H(stud)); j = r.get_json()
+check('« mes messages » paginé : 3 par page, total exact', len(j['items']) == 3 and j['total'] >= 7 and j['per_page'] == 3 and j['items'][0]['id'] == ids[-1])
+r = c.get('/api/feedback/mine?per_page=3&page=2', headers=H(stud)); j2 = r.get_json()
+check('page 2 différente de la page 1', len(j2['items']) == 3 and not {i['id'] for i in j2['items']} & {i['id'] for i in j['items']})
+r = c.get('/api/feedback/mine?per_page=abc&page=x', headers=H(stud)); check('paramètres invalides : valeurs par défaut', r.status_code == 200 and r.get_json()['per_page'] == 10)
+r = c.delete(f'/api/feedback/{ids[0]}', headers=H(prof)); check('un autre compte ne peut pas supprimer mon message (404)', r.status_code == 404)
+r = c.delete(f'/api/feedback/{ids[0]}'); check('suppression sans connexion refusée (401)', r.status_code == 401)
+r = c.delete(f'/api/feedback/{ids[0]}', headers=H(stud)); s.expire_all(); check('l\'auteur supprime son message', r.status_code == 200 and s.get(PlatformFeedback, ids[0]) is None)
+r = up([(png(), 'a.png')]); mid = r.get_json()['feedback']['id']; aid2 = r.get_json()['feedback']['attachments'][0]['id']
+r = c.delete(f'/api/feedback/{mid}', headers=H(stud)); s.expire_all(); check('ses images partent avec le message', r.status_code == 200 and s.get(PlatformFeedbackAttachment, aid2) is None)
+for i in ids[1:]: c.delete(f'/api/feedback/{i}', headers=H(stud))
 # ── visiteur sans compte ──
 import time
 P = '/api/feedback/public'

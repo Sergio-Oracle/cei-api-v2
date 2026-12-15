@@ -4012,8 +4012,16 @@ OPENAPI_SPEC = {
             }
         },
         "/api/feedback/mine": {
-            "get": {"tags": ["Messages à l'équipe"], "summary": "Mes messages et les réponses reçues",
-                    "responses": {"200": {"description": "{items: [...]}"}}}
+            "get": {"tags": ["Messages à l'équipe"], "summary": "Mes messages et les réponses reçues (paginé)",
+                    "parameters": [{"name": "page", "in": "query", "schema": {"type": "integer", "default": 1}},
+                                   {"name": "per_page", "in": "query", "schema": {"type": "integer", "default": 10, "maximum": 50}}],
+                    "responses": {"200": {"description": "{items: [...], total, page, per_page}"}}}
+        },
+        "/api/feedback/{fid}": {
+            "delete": {"tags": ["Messages à l'équipe"], "summary": "Supprimer l'un de MES messages (images comprises)",
+                       "description": "Limité à 60 par heure. Un message d'un autre compte renvoie 404.",
+                       "parameters": [{"name": "fid", "in": "path", "required": True, "schema": {"type": "integer"}}],
+                       "responses": {"200": {"description": "Message supprimé"}, "404": {"description": "Message introuvable"}}}
         },
         "/api/admin/feedback": {
             "get": {

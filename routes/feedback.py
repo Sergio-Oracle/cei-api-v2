@@ -3,7 +3,8 @@
 Utilisateur (tout compte connecté) :
   POST /api/feedback             {category, subject?, message, page?}   envoie un message (limité : 5 par heure) ; en multipart, jusqu'à 3 images « files »
   GET  /api/feedback/attachments/<id>   une capture jointe (son auteur et les administrateurs seulement)
-  GET  /api/feedback/mine        mes messages et les réponses reçues
+  GET  /api/feedback/mine        ?page=&per_page=   mes messages et les réponses reçues (paginé)
+  DELETE /api/feedback/<id>      supprime un de MES messages (avec ses images)
 Visiteur sans compte (formulaire de la page d'accueil) :
   POST /api/feedback/public      {name, email, category?, subject?, message, website?, elapsed_ms?}   20 par heure et 60 par jour et par adresse IP
 Administrateur (boîte de réception) :
@@ -211,11 +212,33 @@ def feedback_attachment(aid):
 @feedback_bp.route('/api/feedback/mine', methods=['GET'])
 @paseto_required
 def feedback_mine():
+    try:
+        page, per = max(1, int(request.args.get('page') or 1)), min(50, max(1, int(request.args.get('per_page') or 10)))
+    except ValueError:
+        page, per = 1, 10
     session = get_session()
     try:
-        rows = (session.query(PlatformFeedback).filter(PlatformFeedback.user_id == get_current_user_id())
-                .order_by(PlatformFeedback.created_at.desc()).limit(100).all())
-        return jsonify({'items': [r.to_dict() for r in rows]})
+        q = session.query(PlatformFeedback).filter(PlatformFeedback.user_id == get_current_user_id())
+        total = q.count()
+        rows = q.order_by(PlatformFeedback.created_at.desc(), PlatformFeedback.id.desc()).offset((page - 1) * per).limit(per).all()
+        return jsonify({'items': [r.to_dict() for r in rows], 'total': total, 'page': page, 'per_page': per})
+    finally:
+        session.close()
+
+
+@feedback_bp.route('/api/feedback/<int:fid>', methods=['DELETE'])
+@paseto_required
+@limiter.limit('60 per hour', key_func=lambda: f'feedback-del:{get_current_user_id()}')
+def feedback_delete_mine(fid):
+    """Un utilisateur supprime l'un de SES messages (les images partent avec lui). Jamais celui d'un autre."""
+    session = get_session()
+    try:
+        row = session.get(PlatformFeedback, fid)
+        if not row or row.user_id != get_current_user_id():
+            return jsonify({'error': 'Message introuvable'}), 404
+        session.delete(row)
+        session.commit()
+        return jsonify({'message': 'Message supprimé'})
     finally:
         session.close()
 

@@ -121,18 +121,28 @@ def _real_question_start(lines, idx):
     return sum(1 for x in near if _CHOICE_RE.match(x)) >= 2
 
 
-def _restarts_follow_titles(lines, qs):
-    """Au moins deux reprises à 1 de la numérotation, et au moins la moitié d'entre elles, sont précédées d'un titre de partie (Exercice N, Partie B…).
-    Un sujet par exercices peut garder une dernière grille sans titre (mots croisés) : d'où « la moitié » et non « toutes »."""
+# Titre de partie au sens large : « I. QUESTIONS DE COURS », « II. CAS PRATIQUE 1 : », « Cas pratique 2 », « Problème 3 », « Exercice 1 », « Partie B ».
+# Les chiffres romains doivent être en MAJUSCULES (une ligne « i. » ou « v. » n'est pas un titre).
+_HEADING_RE = re.compile(r"^\s*(?:(?-i:[IVX]{1,6})\s*[.):–—-]\s+\S|(?:Cas\s+pratique|[ÉE]tude\s+de\s+cas|Probl[èe]me|Partie|Section|Exercice|Part)\b)", re.I)
+
+
+def _heading_line(line):
+    return bool(_HEADING_RE.match(line) or _SECT_RE.match(line) or _SECT_LETTER_RE.match(line))
+
+
+def _restarts_follow_titles(lines, qs, minimum=2):
+    """Au moins `minimum` reprises à 1 de la numérotation, et au moins la moitié d'entre elles, sont précédées d'un titre de partie (Exercice N, Partie B,
+    « III. CAS PRATIQUE 2 »…). Un sujet par exercices peut garder une dernière grille sans titre (mots croisés) : d'où « la moitié » et non « toutes ».
+    Une SEULE reprise (questions de cours 1-3, puis un cas pratique dont les questions repartent de 1) suffit : examen 271, 15/12/2026."""
     restarts = [i for i, (_, n) in enumerate(qs) if i > 0 and n == 1]
-    if len(restarts) < 2:
+    if len(restarts) < minimum:
         return False
     titled = 0
     for i in restarts:
         between = lines[qs[i - 1][0] + 1: qs[i][0]]
-        if any(_SECT_RE.match(l) or _SECT_LETTER_RE.match(l) for l in between):
+        if any(_heading_line(l) for l in between):
             titled += 1
-    return titled >= 2 and titled * 2 >= len(restarts)
+    return titled >= 1 and titled * 2 >= len(restarts)
 
 
 def _renumber(lines):
@@ -150,14 +160,16 @@ def _renumber(lines):
         # Sinon (document de cours, bibliographie, numérotation hiérarchique) on ne touche à rien.
         if not mostly_real:
             return lines, 0
-    elif not (mostly_real or _restarts_follow_titles(lines, qs)):
+    elif not (mostly_real or _restarts_follow_titles(lines, qs, 1)):
         # Aucune ligne douteuse : un sujet par exercices (chaque reprise de la numérotation suit un titre « Exercice N ») ou une majorité de vraies questions.
         return lines, 0
     nums = [n for _, n in qs]
-    # Seulement une numérotation qui repart de 1 plusieurs fois (un exercice = une série) : jamais un simple doublon isolé.
+    # Une numérotation qui repart de 1 derrière un titre de partie (un exercice / un cas pratique = une série) : jamais un simple doublon isolé sans titre.
     restarts = sum(1 for i, n in enumerate(nums) if i > 0 and n == 1)
-    if len(nums) < 2 or len(set(nums)) == len(nums) or restarts < 2:
+    if len(nums) < 2 or len(set(nums)) == len(nums) or restarts < 1:
         return lines, 0
+    if restarts < 2 and not _restarts_follow_titles(lines, qs, 1):
+        return lines, 0          # un doublon ou une reprise isolée SANS titre de partie devant : on ne devine pas (sera signalé par le contrôle)
     out = list(lines)
     for new, (idx, old) in enumerate(qs, 1):
         m = _Q_RE.match(out[idx])
@@ -437,6 +449,42 @@ def _split_inline_options(lines):
     return out, n
 
 
+# ── Cas pratique SANS question numérotée : « II. CAS PRATIQUE 1 : … Travail à faire : Faire les traitements comptables (5 points) » ───────────────────────
+# Le lecteur ne voit une question que si elle est numérotée : ce cas pratique n'était affiché à PERSONNE (examen 271, 15/12/2026), alors que le barème,
+# écrit par l'IA, le comptait. Quand une partie ne contient AUCUNE question numérotée et porte une consigne « Travail à faire : … », cette consigne devient
+# une question ouverte ; le numéro est provisoire (suivant du précédent) et la renumérotation continue le rend définitif.
+_TASK_RE = re.compile(r"^\s*(?:Travail\s+(?:à\s+faire|demandé)|À\s+faire)\s*:?\s*(.*)$", re.I)
+
+
+def _task_to_question(lines):
+    real = {idx for idx, _ in _question_numbers(lines) if not _stray_number_line(lines[idx])}
+    heads = [k for k, l in enumerate(lines) if _heading_line(l) and not _TASK_RE.match(l)]
+    bounds = heads + [len(lines)]
+    out, n = list(lines), 0
+    for b in range(len(bounds) - 1):
+        lo, hi = bounds[b], bounds[b + 1]
+        if any(lo < j < hi for j in real):
+            continue                                  # cette partie a déjà ses questions numérotées : « Travail à faire : » n'est qu'un intitulé
+        for i in range(lo + 1, hi):
+            m = _TASK_RE.match(lines[i])
+            if not m:
+                continue
+            rest = m.group(1).strip()
+            follow = [x for x in lines[i + 1: hi] if x.strip()]
+            if len(rest) < 8 and not follow:
+                continue
+            prev = [num for idx, num in _question_numbers(out[:i]) if not _stray_number_line(out[idx])]
+            num = (prev[-1] + 1) if prev else 1
+            text = rest if len(rest) >= 8 else 'Travail à faire'
+            if len(rest) < 8:
+                out[i] = f"Question {num}. {text} :" + ('' if _TYPE_MARK_RE.search(' '.join(follow)) else ' [OUVERT]')
+            else:
+                out[i] = f"Question {num}. {text}" + ('' if _TYPE_MARK_RE.search(text) else ' [OUVERT]')
+            n += 1
+            break                                     # une consigne par partie
+    return out, n
+
+
 # ── Dernier exercice sans « Question N » : UNE question ouverte ───────────────────────────────────────────────────────────────────────────────────
 # « Exercice 2 On considère … Ecrire une fonction … 1. la matrice … 2. la trace … » : ses lignes « 1. 2. 3. » sont des consignes de la même question, pas des
 # questions. Le titre reste sur sa ligne, l'énoncé devient « Question N+1. … » et les numéros de ses consignes sont protégés (un espace sans chasse devant).
@@ -526,6 +574,58 @@ def apply_table_keys(rubric, keys, multi=()):
     return '\n'.join(out), done
 
 
+# ── Titres numérotés qui ne sont PAS des questions : « 1.Consignes », « 2. Contexte général » ───────────────────────────────────────────────────────────
+# Le lecteur les prenait pour les questions 1 et 2 (une zone de réponse sous « Consignes ») et décalait tout le reste de 2 : le barème, écrit par l'IA sur
+# les VRAIES questions (3 à 13), ne correspondait plus (examen « Modèles d'organisation et contrôle de gestion »). Le numéro est retiré, le titre reste.
+_HEADING_WORD_RE = re.compile(
+    r"^(?:consignes?|instructions?|contexte|pr[ée]sentation|[ée]nonc[ée]s?|donn[ée]es|annexes?|informations?|documents?|introduction|objectifs?|modalit[ée]s|"
+    r"mat[ée]riel|rappels?|avertissements?|remarques?|notations?|dur[ée]e|bar[eè]me|r[èe]gles?)\b", re.I)
+
+
+def _numbered_headings(lines):
+    out, n = list(lines), 0
+    # Preuve d'un sujet : au moins 3 vraies questions (phrases longues ou « ? ») numérotées ; sinon (plan de cours, sommaire) rien n'est réécrit.
+    sentences = sum(1 for l in lines if (_Q_RE.match(l) and not _stray_number_line(l)
+                    and (len(_Q_RE.match(l).group(4).split()) >= 6 or '?' in _Q_RE.match(l).group(4) or _TYPE_MARK_RE.search(l))))
+    if sentences < 3:
+        return out, 0
+    for i, l in enumerate(lines):
+        m = _Q_RE.match(l)
+        if not m or _stray_number_line(l):
+            continue
+        t = m.group(4).strip()
+        if not t or len(t.split()) > 4 or '?' in t or _TYPE_MARK_RE.search(t) or not _HEADING_WORD_RE.match(t) or not t[0].isalpha():
+            continue
+        nxt = next((x for x in lines[i + 1:] if x.strip()), '')
+        if _CHOICE_RE.match(nxt):
+            continue
+        out[i] = t.rstrip(' :') if not re.match(r'^\s*(?:Question|Q)\b', l, re.I) else l
+        n += 0 if out[i] == l else 1
+    return out, n
+
+
+def _unique_numbers(lines):
+    """Filet de sécurité : si, APRÈS toutes les remises en forme, deux questions d'un vrai sujet d'examen gardent le même numéro (sous-questions « 1. 2. 3. »
+    numérotées dans chaque exercice, numéro recopié deux fois…), tout est renuméroté 1..N dans l'ordre du document. Les réponses sont rangées par numéro :
+    deux questions de même numéro se partageaient la même réponse (sujet 102 : 30 notées pour 37 affichées) et l'examen était bloqué par le contrôle.
+    Mêmes garde-fous que _renumber : lignes de référence/norme/page jamais touchées, et seulement s'il y a la preuve d'un sujet d'examen (majorité de vraies
+    questions : marqueur [QCM]… ou propositions A. B.) — un document de cours ou une liste de plan n'est jamais réécrit."""
+    allq = _question_numbers(lines)
+    qs = [(idx, n) for idx, n in allq if not _stray_number_line(lines[idx])]
+    nums = [n for _, n in qs]
+    if len(nums) < 2 or len(set(nums)) == len(nums):
+        return lines, 0
+    if len(qs) != len(allq) and sum(1 for idx, _ in qs if _real_question_start(lines, idx)) < 0.6 * len(qs):
+        return lines, 0
+    if sum(1 for idx, _ in qs if _real_question_start(lines, idx)) < 0.6 * len(qs):
+        return lines, 0
+    out = list(lines)
+    for new, (idx, old) in enumerate(qs, 1):
+        m = _Q_RE.match(out[idx])
+        out[idx] = f'{m.group(1)}{new}{m.group(3)}{m.group(4)}'
+    return out, len(qs)
+
+
 def normalize(content):
     """Retourne (contenu_normalisé, liste de modifications lisibles). Aucune écriture ailleurs."""
     if not content or not isinstance(content, str):
@@ -544,6 +644,12 @@ def normalize(content):
     lines, n = _exercise_to_question(lines)
     if n:
         notes.append(f"{n} exercice(s) sans question numérotée devenu(s) une question ouverte")
+    lines, n = _numbered_headings(lines)
+    if n:
+        notes.append(f"{n} titre(s) numéroté(s) (« 1.Consignes », « 2. Contexte ») qui n'étaient pas des questions")
+    lines, n = _task_to_question(lines)
+    if n:
+        notes.append(f"{n} cas pratique(s) sans question numérotée (« Travail à faire ») devenu(s) une question ouverte")
     lines, n = _pdf_noise(lines)
     if n:
         notes.append(f"{n} pied(s) de page, point(s) isolé(s) retirés ou énoncé(s) séparé(s) de la proposition précédente")
@@ -559,6 +665,9 @@ def normalize(content):
     lines, n = _renumber(lines)
     if n:
         notes.append(f"numérotation rendue continue (1 à {n}) : les numéros repartaient de 1 d'un exercice à l'autre")
+    lines, n = _unique_numbers(lines)
+    if n:
+        notes.append(f"numérotation rendue unique (1 à {n}) : deux questions portaient le même numéro")
     return '\n'.join(lines), notes
 
 

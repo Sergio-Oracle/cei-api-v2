@@ -97,6 +97,7 @@ L = {
     ('POST', '/api/papers/upload'): ('create', "Copie déposée", None),
     ('POST', '/api/papers/upload-batch'): ('create', "Copies déposées en lot", None),
     ('POST', '/api/papers/correct'): ('update', "Correction de copie", None),
+    ('POST', '/api/online_exams/<int:exam_id>/subject_autofix'): ('update', "Sujet corrigé automatiquement", None),
     ('POST', '/api/transcripts/generate/<int:student_id>/<int:semester_id>'): ('create', "Génération d'un relevé de notes", 'user'),
     ('PUT', '/api/transcripts/<int:tid>/publish'): ('update', "Publication d'un relevé de notes", 'transcript'),
     ('DELETE', '/api/transcripts/<int:tid>'): ('delete', "Suppression d'un relevé de notes", 'transcript'),

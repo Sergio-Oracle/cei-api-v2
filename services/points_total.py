@@ -93,9 +93,94 @@ def current_total(content: str, rubric: str) -> tuple:
     return round(sum(v for n, v in pm.items() if n in posed), 2), pm
 
 
+_DOC_PTS_RE = re.compile(r'[\(\[]\s*(' + _NUM + r')\s*(?:pts?|points?)\s*[\)\]]', re.I)
+
+
+def document_points(content: str) -> dict:
+    """Points que le DOCUMENT donne lui-même à ses questions, sous toutes les formes d'usage : « Question 3 — … (2 pts) », « 1. Qu'est-ce que… ? (1 point) »,
+    « 4. … [2 points] ». Ce sont les points OFFICIELS de l'enseignant : ils priment sur ceux inventés par l'IA dans le barème.
+    Constat du 15/12/2026 (examen 271) : « 1. … (1 point) » n'était pas lu (seul « Question N … (X pts) » l'était) ; le barème de l'IA donnait 4 / 8 / 8
+    points à des questions notées 1 / 2 / 2 par l'enseignant, et la note de chaque étudiant en était faussée.
+    Une question qui porte son total sur sa première ligne : ce total. Sinon, la somme des points de ses sous-questions « (a) … (2 pts) »."""
+    from services.subject_normalizer import _question_numbers, _stray_number_line, _heading_line, _CHOICE_RE
+    lines = (content or '').split('\n')
+    starts = [(i, n) for i, n in _question_numbers(lines) if not _stray_number_line(lines[i])]
+    out = {}
+    for k, (i, num) in enumerate(starts):
+        stop = starts[k + 1][0] if k + 1 < len(starts) else len(lines)
+        first = _DOC_PTS_RE.findall(lines[i])
+        if first:
+            val = float(first[-1].replace(',', '.'))
+        else:
+            val, got = 0.0, False
+            for j in range(i + 1, stop):
+                if _heading_line(lines[j]):
+                    break
+                if _CHOICE_RE.match(lines[j]):
+                    continue
+                for m in _DOC_PTS_RE.findall(lines[j]):
+                    val += float(m.replace(',', '.')); got = True
+            if not got:
+                continue
+        if val > 0:
+            out.setdefault(str(num), val)
+    return out
+
+
 def document_gives_points(content: str) -> bool:
-    """Le document déposé indique lui-même les points de ses questions : « Question 3 — … (2 pts) »."""
-    return bool(re.search(r'(?m)^\s*Question\s+\d{1,3}[^\n]*\(\s*' + _NUM + r'\s*pts?\s*\)', content or '', re.I))
+    """Le document déposé indique lui-même les points de ses questions (sous une forme quelconque, voir document_points)."""
+    if re.search(r'(?m)^\s*Question\s+\d{1,3}[^\n]*\(\s*' + _NUM + r'\s*pts?\s*\)', content or '', re.I):
+        return True
+    try:
+        return bool(document_points(content))
+    except Exception:
+        return False
+
+
+def align_rubric_to_document_points(content: str, rubric: str) -> tuple:
+    """Le barème rédigé par l'IA reprend les points DU DOCUMENT : pour chaque question dont le document donne les points, l'en-tête du barème et ses critères
+    (proportionnellement) sont ramenés à ces points. Les autres questions et la forme du barème restent intacts. Retourne (barème, {numéro: (avant, après)})."""
+    try:
+        doc = document_points(content)
+        if not doc or not (rubric or '').strip():
+            return rubric, {}
+        lines = rubric.split('\n')
+        heads = [(i, _Q_HEAD_RE.match(l).group(1)) for i, l in enumerate(lines) if _Q_HEAD_RE.match(l)]
+        out, changed = list(lines), {}
+        for idx, (i, num) in enumerate(heads):
+            if num not in doc:
+                continue
+            end = heads[idx + 1][0] if idx + 1 < len(heads) else len(lines)
+            for j in range(i + 1, end):
+                if re.search(r'\b(?:TOTAL|Total)\s*:', lines[j]):
+                    end = j
+                    break
+            old_m = _TITLE_PTS_RE.search(lines[i])
+            old = _num(re.search(_NUM, old_m.group(0)).group(0)) if old_m else None
+            q = doc[num]
+            toks = [(j, m) for j in range(i + 1, end) for m in _CRIT_PTS_RE.finditer(lines[j])]
+            vals = [_num(m.group(1)) for _, m in toks]
+            if old is not None and abs(old - q) <= 0.011 and (not vals or abs(sum(vals) - q) <= 0.011):
+                continue
+            if old_m:
+                out[i] = _TITLE_PTS_RE.sub(f"({fmt(q)} pts)", lines[i], count=1)
+            else:
+                out[i] = re.sub(r'^(\s*Question\s+\d{1,3})', rf'\1 ({fmt(q)} pts)', lines[i], count=1, flags=re.I)
+            if vals:
+                base = sum(vals)
+                newv = allocate(q, vals) if base > 0 else [round(q / len(vals), 2)] * len(vals)
+                it = iter(newv)
+                for j in range(i + 1, end):
+                    out[j] = _CRIT_PTS_RE.sub(lambda m: f"{fmt(next(it))}{m.group(2)}", lines[j])
+            changed[num] = (old, q)
+        if not changed:
+            return rubric, {}
+        total = round(sum(doc.values()), 2)
+        res = '\n'.join(out)
+        return res, changed
+    except Exception as e:
+        print(f"[points_total] barème non aligné sur les points du document : {e}")
+        return rubric, {}
 
 
 def rescale_points(content: str, rubric: str, target: float = 20) -> tuple:

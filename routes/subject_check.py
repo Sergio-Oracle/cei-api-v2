@@ -2,7 +2,7 @@
 from flask import Blueprint, jsonify, request
 
 from auth_paseto import paseto_required, get_current_user_id
-from models import get_session, User, UserRole, OnlineExam
+from models import get_session, User, UserRole, OnlineExam, ExamAttempt
 from services.ec_rights import can_view_exam
 from services.subject_check import analyze
 
@@ -74,5 +74,33 @@ def check_subject_draft():
         out['grading'] = grading
         out['rubric_text'] = rubric
         return jsonify(out)
+    finally:
+        session.close()
+
+
+@subject_check_bp.route('/api/online_exams/<int:exam_id>/subject_autofix', methods=['POST'])
+@paseto_required
+def exam_subject_autofix(exam_id):
+    """Répare le sujet de l'examen (numérotation, points du barème, QCM à réponses multiples) — voir services/subject_autofix.
+    Refusé dès qu'un étudiant a commencé : les réponses sont rangées par numéro de question, on ne les renumérote jamais en cours d'examen."""
+    from services.subject_autofix import autofix
+    session = get_session()
+    try:
+        user = session.get(User, get_current_user_id())
+        exam = session.get(OnlineExam, exam_id)
+        if not user or not exam or not exam.subject:
+            return jsonify({'error': 'Examen non trouvé'}), 404
+        if user.role not in (UserRole.ADMIN, UserRole.RESPONSABLE_EXAMEN, UserRole.PROFESSOR):
+            return jsonify({'error': 'Accès non autorisé'}), 403
+        if user.role == UserRole.PROFESSOR and not can_view_exam(session, exam, user.id):
+            return jsonify({'error': 'Accès non autorisé'}), 403
+        if session.query(ExamAttempt.id).filter(ExamAttempt.exam_id == exam_id).first():
+            return jsonify({'error': "Des étudiants ont déjà commencé cet examen : le sujet ne peut plus être renuméroté."}), 409
+        subj = exam.subject
+        content, rubric, changes = autofix(subj.content, subj.rubric)
+        if changes:
+            subj.content, subj.rubric = content, rubric
+            session.commit()
+        return jsonify({'changes': changes, 'report': analyze(subj.content, subj.rubric)})
     finally:
         session.close()

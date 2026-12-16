@@ -2571,6 +2571,12 @@ def _question_points_map(content: str, rubric: str = '') -> dict:
     """Points par question, lus dans le sujet ; à défaut dans le barème — un sujet
     importé d'un document Word n'indique ses points que dans le barème."""
     points = {m.group(1): float(m.group(2).replace(',', '.')) for m in _Q_POINTS_RE.finditer(content or '')}
+    try:                                             # « 1. Qu'est-ce que… ? (1 point) » : points du document sous toutes ses formes (services/points_total)
+        from services.points_total import document_points
+        for k, v in document_points(content or '').items():
+            points.setdefault(k, v)
+    except Exception:
+        pass
     # Le barème peut décrire plus de questions que l'épreuve n'en présente (corrigé plus long que le sujet remis aux
     # étudiants) : ses points ne comptent que pour les questions réellement posées. Sans cette restriction, le total
     # visé (« sur 20 ») incluait des questions que personne n'a vues et toutes les notes en étaient déformées.

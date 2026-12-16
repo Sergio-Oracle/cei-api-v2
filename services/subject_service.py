@@ -537,8 +537,9 @@ class SubjectService:
         _points_note = None
         _key_fixes = []
         if rubric_source == 'ia' and (rubric or '').strip():
-            from services.points_total import enforce_total, reconcile_inline_keys
+            from services.points_total import enforce_total, reconcile_inline_keys, align_rubric_to_document_points
             rubric, _key_fixes = reconcile_inline_keys(annotated, rubric)
+            rubric, _ = align_rubric_to_document_points(annotated, rubric)      # les points écrits dans le document priment sur ceux de l'IA (examen 271)
             annotated, rubric, _changed, _old_total = enforce_total(annotated, rubric, total_points)
             if _changed:
                 _points_note = f"Le barème totalisait {_old_total:g} points : il a été ramené à {total_points} points en gardant les proportions."

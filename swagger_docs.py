@@ -1859,6 +1859,12 @@ OPENAPI_SPEC = {
             "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
             "responses": {"200": {"description": "{ok, questions, by_type, issues: [{level: error|warn, message}]}"}, "403": {"description": "Accès non autorisé"}, "404": {"description": "Examen non trouvé"}}
         }},
+        "/api/online_exams/{exam_id}/subject_autofix": {"post": {
+            "tags": ["Examens en ligne"], "summary": "Corriger automatiquement le sujet d'un examen (numérotation, points, QCM à réponses multiples)",
+            "description": "Applique au sujet enregistré la remise en forme d'import : numéros uniques et continus (reprises de 1, cas pratique « Travail à faire » sans numéro, titres « 1.Consignes »), barème aligné sur les points écrits dans le document, [QCM] → [QCM_MULTI] quand le barème donne plusieurs bonnes réponses. Refusé (409) dès qu'un étudiant a commencé l'examen. Réponse : {changes: [texte], report: contrôle du sujet}.",
+            "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+            "responses": {"200": {"description": "{changes, report}"}, "403": {"description": "Accès non autorisé"}, "404": {"description": "Examen non trouvé"}, "409": {"description": "Des étudiants ont déjà commencé"}}
+        }},
         "/api/online_exams/{exam_id}/subject_validation": {"post": {
             "tags": ["Examens en ligne"], "summary": "Valider (ou retirer la validation de) l'affichage du sujet après « Prévisualiser »",
             "description": "L'enseignant confirme que ce que voient les étudiants correspond à son sujet. La validation est remise à zéro dès que le texte du sujet est modifié (PUT /api/subjects/{id}). Même droits que /preview.",

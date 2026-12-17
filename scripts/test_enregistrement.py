@@ -93,7 +93,7 @@ try:
         chk("  la configuration porte l'étudiant (identité + nom) et le type caméra", cfg.get('k') == 'cam' and cfg.get('s') == [[f'student-{sid}', 'ZZ rec']], cfg)
         chk("  adresse PUBLIQUE de LiveKit dans la configuration (le ws://127.0.0.1 de l'egress y est bloqué par Chrome)", cfg.get('u', '').startswith(('wss://', 'ws://')) and '127.0.0.1' not in cfg.get('u', ''), cfg.get('u'))
         chk('  grille écrans : type écran, sans son ; grille caméras : avec son', G_.decode_layout(scr['layout']).get('k') == 'screen' and scr.get('video_only') is True and not cam.get('video_only'))
-        chk('  réglage léger (10 i/s, H264)', cam.get('advanced', {}).get('framerate') == 10 and cam['advanced'].get('video_codec') == 'H264_MAIN')
+        chk('  réglages de compression (caméras 10 i/s 1500 kb/s, écrans 5 i/s 600 kb/s, H.264 High)', cam.get('advanced', {}).get('framerate') == 10 and cam['advanced'].get('video_codec') == 'H264_HIGH' and cam['advanced'].get('video_bitrate') == 1500 and scr['advanced'].get('framerate') == 5 and scr['advanced'].get('video_bitrate') == 600)
         eids = j.get('all_egress_ids', [])
         r = c.post(G, headers=H(adm), json={'action': 'stop', 'egress_id': j.get('egress_id')}); chk('arrêt avec « multi: » : tout est arrêté', r.status_code == 200 and (r.get_json() or {}).get('stopped') == 2 and not lk.active, (r.status_code, r.get_json(), list(lk.active)))
         lk.reset(); r = c.post(G, headers=H(adm), json={'action': 'start', 'with_screen': False}); chk('sans les écrans : une seule grille', r.status_code == 200 and len(lk.grids) == 1 and 'grille-cam-' in paths()[0], (r.status_code, paths()))

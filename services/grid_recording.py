@@ -69,19 +69,38 @@ def decode_layout(s):
     return json.loads(base64.urlsafe_b64decode(s.encode('ascii')).decode('utf-8'))
 
 
-def build_request(room_name, filepath, layout, s3_cfg, with_audio):
-    """Corps JSON de StartRoomCompositeEgress. 1080p / 10 i/s : une mosaïque de visages n'a pas besoin de plus
-    (charge CPU de l'egress ≈ proportionnelle aux pixels × images/s)."""
+def _env_int(name, default, lo, hi):
+    try:
+        v = int(os.environ.get(name, default))
+    except ValueError:
+        v = default
+    return max(lo, min(hi, v))
+
+
+def encoding_options(kind):
+    """Réglages d'encodage (compression) : le débit est un PLAFOND, une scène immobile consomme bien moins.
+    Caméras : 10 i/s, plafond 1 500 kb/s (≈ 0,7 Go/h au pire, avant l'optimisation hors ligne scripts/compress_recordings.py).
+    Écrans : contenu quasi fixe (texte) → 5 i/s, plafond 600 kb/s. Son : AAC 40 kb/s à 32 kHz (voix intelligibles).
+    H.264 « High » (≈ 10 % plus efficace que « Main », lisible partout). Réglable par GRID_REC_CAM_KBPS / _SCREEN_KBPS / _CAM_FPS / _SCREEN_FPS."""
+    screen = kind == 'screen'
+    return {
+        'width': 1920, 'height': 1080, 'depth': 24,
+        'framerate': _env_int('GRID_REC_SCREEN_FPS' if screen else 'GRID_REC_CAM_FPS', 5 if screen else 10, 1, 30),
+        'video_codec': 'H264_HIGH',
+        'video_bitrate': _env_int('GRID_REC_SCREEN_KBPS' if screen else 'GRID_REC_CAM_KBPS', 600 if screen else 1500, 200, 6000),
+        'key_frame_interval': 5,
+        'audio_codec': 'AAC', 'audio_bitrate': 40, 'audio_frequency': 32000,
+    }
+
+
+def build_request(room_name, filepath, layout, s3_cfg, with_audio, kind='cam'):
+    """Corps JSON de StartRoomCompositeEgress."""
     return {
         'room_name': room_name,
         'layout': layout,
         'custom_base_url': template_url(),
         'audio_only': False,
-        'advanced': {
-            'width': 1920, 'height': 1080, 'depth': 24, 'framerate': 10,
-            'audio_codec': 'AAC', 'audio_bitrate': 96,
-            'video_codec': 'H264_MAIN', 'video_bitrate': 3000, 'key_frame_interval': 4,
-        },
+        'advanced': encoding_options(kind),
         'file_outputs': [{'filepath': filepath, 's3': s3_cfg}],
         # Les grilles « écrans » n'ont pas de son : on ne mixe pas 25 micros dans un fichier d'écrans.
         **({} if with_audio else {'video_only': True}),
@@ -92,7 +111,7 @@ def _start_one(lk_http, headers, room_name, kind, idx, total, chunk, base_dir, t
     label = 'cam' if kind == 'cam' else 'ecran'
     path = f'{base_dir}/{prefix}-{label}-p{idx:02d}sur{total:02d}-{ts}.mp4'
     body = build_request(room_name, path, encode_layout(kind, title, idx, total, chunk, ws_url), s3_cfg or {},
-                         with_audio=(kind == 'cam'))
+                         with_audio=(kind == 'cam'), kind=kind)
     try:
         # StartRoomCompositeEgress ne répond qu'une fois la page-modèle chargée, connectée à la salle et prête
         # (signal START_RECORDING) : plusieurs secondes, d'où le délai large.

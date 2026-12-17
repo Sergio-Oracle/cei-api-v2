@@ -3188,13 +3188,43 @@ OPENAPI_SPEC = {
         }},
         "/api/online_exams/{exam_id}/room_recording": {"post": {
             "tags": ["Proctoring"],
-            "summary": "Démarrer ou arrêter l'enregistrement de la salle entière",
+            "summary": "REC Salle : enregistrer tous les étudiants en vidéo(s) « grille » (ou l'arrêter / en lire l'état)",
+            "description": "Enseignant, responsable d'examen, administrateur. Tous les étudiants en cours d'examen sont enregistrés en mosaïque (LiveKit Egress RoomComposite + modèle /egress-grid.html) : nom et heure incrustés, position fixe par étudiant, son des étudiants de la grille. Au-delà de GRID_REC_MAX_TILES (25) étudiants, plusieurs vidéos « grille 1/N… ». Les écrans partagés sont dans des grilles à part. Fichiers : recordings/exam-<id>/grille-salle/grille-cam|ecran-pNNsurMM-<date>.mp4. Erreur 503 : service indisponible ou capacité d'enregistrement atteinte (message exact).",
             "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
             "requestBody": {"required": True, "content": {"application/json": {"schema": {
                 "type": "object", "required": ["action"],
                 "properties": {
-                    "action":    {"type": "string", "enum": ["start","stop"]},
-                    "egress_id": {"type": "string", "description": "Requis si action=stop"}
+                    "action":      {"type": "string", "enum": ["start", "stop", "status"]},
+                    "egress_id":   {"type": "string", "description": "action=stop : « multi:<id>,<id>… » renvoyé au démarrage ; facultatif (les grilles actives de la salle sont retrouvées)"},
+                    "with_screen": {"type": "boolean", "default": True, "description": "action=start : enregistrer aussi les écrans (grilles séparées)"}
+                }
+            }}}},
+            "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {
+                "type": "object",
+                "properties": {
+                    "success":   {"type": "boolean"},
+                    "egress_id": {"type": "string", "description": "« multi:<id>,<id>… »"},
+                    "grids":     {"type": "integer", "description": "Nombre de vidéos grille démarrées"},
+                    "students":  {"type": "integer"},
+                    "partial":   {"type": "boolean", "description": "true si certaines grilles n'ont pas pu démarrer (capacité)"},
+                    "failed":    {"type": "array", "items": {"type": "object"}},
+                    "recording": {"type": "boolean", "description": "action=status"},
+                    "stopped":   {"type": "integer", "description": "action=stop"}
+                }
+            }}}}, "503": {"description": "Service d'enregistrement indisponible ou capacité atteinte"}}
+        }},
+        "/api/online_exams/{exam_id}/group_recording": {"post": {
+            "tags": ["Proctoring"],
+            "summary": "REC Groupe : enregistrer le groupe du surveillant en vidéo(s) « grille » (ou l'arrêter / en lire l'état)",
+            "description": "Surveillant (son groupe), ou enseignant / responsable / administrateur (tous les étudiants en cours). Même principe que room_recording : mosaïque avec nom et heure incrustés, découpée en grilles de 25 au plus, écrans en grilles séparées. Fichiers : recordings/exam-<id>/grille-proctor-<surveillant>/grille-cam|ecran-pNNsurMM-<date>.mp4 (visibles du seul surveillant et du personnel). L'arrêt reste possible quand tous les étudiants ont rendu leur copie.",
+            "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                "type": "object", "required": ["action"],
+                "properties": {
+                    "action":      {"type": "string", "enum": ["start", "stop", "status"]},
+                    "egress_id":   {"type": "string", "description": "action=stop : « multi:… » renvoyé au démarrage (facultatif)"},
+                    "egress_ids":  {"type": "array", "items": {"type": "string"}, "description": "action=stop : identifiants explicites (facultatif)"},
+                    "with_screen": {"type": "boolean", "default": True}
                 }
             }}}},
             "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {
@@ -3202,31 +3232,14 @@ OPENAPI_SPEC = {
                 "properties": {
                     "success":   {"type": "boolean"},
                     "egress_id": {"type": "string"},
-                    "filepath":  {"type": "string"}
+                    "grids":     {"type": "integer"},
+                    "students":  {"type": "integer"},
+                    "partial":   {"type": "boolean"},
+                    "failed":    {"type": "array", "items": {"type": "object"}},
+                    "recording": {"type": "boolean", "description": "action=status"},
+                    "stopped":   {"type": "integer", "description": "action=stop"}
                 }
-            }}}}}
-        }},
-        "/api/online_exams/{exam_id}/group_recording": {"post": {
-            "tags": ["Proctoring"],
-            "summary": "Démarrer ou arrêter l'enregistrement du groupe du surveillant",
-            "description": "Enregistre uniquement le groupe d'étudiants assigné au surveillant connecté.",
-            "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
-            "requestBody": {"required": True, "content": {"application/json": {"schema": {
-                "type": "object", "required": ["action"],
-                "properties": {
-                    "action":     {"type": "string", "enum": ["start","stop"]},
-                    "egress_ids": {"type": "array", "items": {"type": "string"}, "description": "IDs Egress à arrêter (action=stop)"}
-                }
-            }}}},
-            "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {
-                "type": "object",
-                "properties": {
-                    "success":  {"type": "boolean"},
-                    "started":  {"type": "integer", "description": "Nb d'enregistrements démarrés"},
-                    "stopped":  {"type": "integer", "description": "Nb d'enregistrements arrêtés"},
-                    "errors":   {"type": "array", "items": {"type": "string"}}
-                }
-            }}}}}
+            }}}}, "503": {"description": "Service d'enregistrement indisponible ou capacité atteinte"}}
         }},
         "/api/online_exams/{exam_id}/recordings": {"get": {
             "tags": ["Proctoring"],

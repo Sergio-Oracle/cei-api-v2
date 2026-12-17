@@ -2450,6 +2450,42 @@ def toggle_recording(attempt_id):
     return jsonify({'error': 'action invalide (start|stop)'}), 400
 
 
+def _active_grid_egress(lk_http, headers, room_name, path_regex):
+    """Identifiants des enregistrements EN COURS de la salle dont le fichier correspond à path_regex (grilles d'un
+    surveillant ou de la salle). Permet d'arrêter / d'afficher l'état même après un rechargement de la page."""
+    try:
+        req = urlreq.Request(f'{lk_http}/twirp/livekit.Egress/ListEgress',
+                             data=json.dumps({'room_name': room_name, 'active': True}).encode(), headers=headers)
+        with urlreq.urlopen(req, timeout=5) as resp:
+            items = json.loads(resp.read()).get('items', [])
+    except Exception:
+        return None          # LiveKit injoignable : état inconnu (≠ « aucun enregistrement »)
+    rx = re.compile(path_regex)
+    return [it.get('egress_id') for it in items if it.get('egress_id') and rx.search(json.dumps(it))]
+
+
+def _grid_response(ids, files, errs, n_students):
+    """Réponse commune de REC Groupe / REC Salle en grilles : succès (même partiel) ou message exact de l'échec."""
+    if not ids:
+        if any(e.get('capacity') for e in errs):
+            msg = ("La capacité d'enregistrement est atteinte (d'autres grilles tournent déjà). "
+                   "Réessayez dans un instant ou arrêtez une autre grille.")
+        else:
+            msg = "Le service d'enregistrement est momentanément indisponible."
+        return jsonify({'success': False, 'error': msg, 'started': 0, 'failed': errs}), 503
+    return jsonify({
+        'success': True,
+        'egress_id': 'multi:' + ','.join(ids),
+        'all_egress_ids': ids,
+        'grids': len(ids),
+        'students': n_students,
+        'files': [{k: f[k] for k in ('kind', 'part', 'parts', 'students')} for f in files],
+        'errors': len(errs),
+        'failed': errs,
+        'partial': bool(errs),
+    })
+
+
 # ============================================================================
 # API : ENREGISTREMENT DE LA SALLE ENTIÈRE (RoomComposite Egress)
 # ============================================================================
@@ -2495,40 +2531,25 @@ def toggle_room_recording(exam_id):
         session.close()
 
         if action == 'start':
-            # Lister les participants pour obtenir leurs track IDs
-            now2 = int(time.time())
-            admin_payload = {
-                'exp': now2 + 300, 'iss': config['api_key'], 'nbf': now2,
-                'sub': 'admin',
-                'video': {'roomAdmin': True, 'room': room_name}
-            }
-            admin_token = pyjwt.encode(admin_payload, config['api_secret'], algorithm='HS256')
-            admin_headers = {
-                'Authorization': f'Bearer {admin_token}',
-                'Content-Type': 'application/json'
-            }
+            # Salle entière = grilles de GRID_REC_MAX_TILES étudiants (services/grid_recording.py). La liste vient de la base
+            # (tentatives en cours), pas de LiveKit : un étudiant momentanément hors ligne garde sa case.
+            from services import grid_recording as _grid
+            s_room = get_session()
             try:
-                parts_req = urlreq.Request(
-                    f'{lk_http}/twirp/livekit.RoomService/ListParticipants',
-                    data=json.dumps({'room': room_name}).encode(),
-                    headers=admin_headers
-                )
-                with urlreq.urlopen(parts_req, timeout=5) as presp:
-                    parts_data = json.loads(presp.read())
-                    participants = parts_data.get('participants', [])
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
-                print(f'[REC-ROOM] ListParticipants error: {e}')
-                return jsonify({'error': 'Impossible de joindre le serveur LiveKit.'}), 503
-
-            parts_by_id = {p['identity']: p for p in participants}
-            students_in_room = [p for p in participants if p.get('identity', '').startswith('student-')]
-            print(f'[REC-ROOM] Participants: {[p.get("identity") for p in participants]}')
-            if not students_in_room:
+                att = s_room.query(ExamAttempt).filter(ExamAttempt.exam_id == exam_id,
+                                                       ExamAttempt.status == AttemptStatus.IN_PROGRESS).all()
+                sids = sorted({a.student_id for a in att})
+                names = {u.id: (u.full_name or f'Étudiant #{u.id}') for u in s_room.query(User).filter(
+                    User.id.in_(sids)).all()} if sids else {}
+            finally:
+                s_room.close()
+            if not sids:
                 return jsonify({
-                    'error': "Aucun étudiant n'est actuellement connecté à la salle. "
+                    'error': "Aucun étudiant n'est actuellement en cours d'examen. "
                              "L'enregistrement n'est possible que pendant l'examen."
                 }), 400
-
+            students = sorted(((f'student-{s}', names.get(s, f'Étudiant #{s}')) for s in sids),
+                              key=lambda p: p[1].lower())
             s3_cfg = {
                 'access_key': os.environ.get('S3_KEY_ID', ''),
                 'secret':     os.environ.get('S3_KEY_SECRET', ''),
@@ -2538,81 +2559,27 @@ def toggle_room_recording(exam_id):
                 'force_path_style': True
             }
             ts = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
-            all_egress_ids = []
-            errors = []
+            # Le jeton de cette route n'a que roomRecord : suffisant pour StartRoomCompositeEgress.
+            ids, files, errs = _grid.start_grids(
+                lk_http, headers, room_name, f'recordings/exam-{exam_id}/grille-salle', ts, students,
+                with_screen=bool(data.get('with_screen', True)), s3_cfg=s3_cfg, title=f'Salle — examen {exam_id}',
+                ws_url=config['url'])
+            print(f'[REC-ROOM] {len(ids)} grille(s) pour {len(students)} étudiant(s), erreurs={len(errs)}')
+            return _grid_response(ids, files, errs, len(students))
 
-            for p in students_in_room:
-                identity = p['identity']
-                tracks = p.get('tracks', [])
-                cam_track = next((t['sid'] for t in tracks
-                    if t.get('type') in ('VIDEO', 1)
-                    and t.get('source') not in ('SCREEN_SHARE', 3)
-                    and not t.get('muted', False)), None)
-                screen_track = next((t['sid'] for t in tracks
-                    if t.get('type') in ('VIDEO', 1)
-                    and t.get('source') in ('SCREEN_SHARE', 3)), None)
-                audio_track = next((t['sid'] for t in tracks
-                    if t.get('type') in ('AUDIO', 0)
-                    and not t.get('muted', False)), None)
-
-                if not cam_track:
-                    errors.append({'identity': identity, 'error': 'caméra non active'})
-                    continue
-
-                sid = identity.replace('student-', '')
-                cam_path = f'recordings/exam-{exam_id}/salle-cam-{sid}-{ts}.mp4'
-                cam_body = {'room_name': room_name, 'video_track_id': cam_track,
-                            'file_outputs': [{'filepath': cam_path, 's3': s3_cfg}]}
-                if audio_track:
-                    cam_body['audio_track_id'] = audio_track
-                # Le démarrage de l'enregistrement caméra ne dépend PAS du micro : il était imbriqué
-                # dans « if audio_track: », donc un étudiant sans micro actif n'était jamais enregistré.
-                try:
-                    req = urlreq.Request(f'{lk_http}/twirp/livekit.Egress/StartTrackCompositeEgress',
-                        data=json.dumps(cam_body).encode(), headers=headers)
-                    with urlreq.urlopen(req, timeout=8) as resp:
-                        eid = json.loads(resp.read()).get('egress_id')
-                        all_egress_ids.append(eid)
-                except Exception as e:
-                    errors.append({'identity': identity, 'error': str(e)})
-
-                if screen_track:
-                    scr_path = f'recordings/exam-{exam_id}/salle-ecran-{sid}-{ts}.mp4'
-                    scr_body = {'room_name': room_name, 'video_track_id': screen_track,
-                                'file_outputs': [{'filepath': scr_path, 's3': s3_cfg}]}
-                    if audio_track:
-                        scr_body['audio_track_id'] = audio_track
-                    try:
-                        req = urlreq.Request(f'{lk_http}/twirp/livekit.Egress/StartTrackCompositeEgress',
-                            data=json.dumps(scr_body).encode(), headers=headers)
-                        with urlreq.urlopen(req, timeout=8) as resp:
-                            eid = json.loads(resp.read()).get('egress_id')
-                            all_egress_ids.append(eid)
-                    except Exception:
-                        pass
-
-            if not all_egress_ids:
-                # Distinguer « le service n'a pas répondu » de « caméras éteintes » : l'ancien message
-                # accusait les caméras même quand c'était le service d'enregistrement qui était en panne.
-                service_errors = [e for e in errors if e.get('error') != 'caméra non active']
-                if service_errors:
-                    return jsonify({'error': "Le service d'enregistrement est momentanément indisponible."}), 503
-                detail = f' ({len(errors)} étudiant(s) sans caméra active)' if errors else ''
-                return jsonify({'error': f'Aucun enregistrement démarré{detail}. Vérifiez que les étudiants ont leur caméra active.'}), 400
-
-            combined_id = 'multi:' + ','.join(all_egress_ids)
-            print(f'[REC-ROOM] {len(all_egress_ids)} piste(s) enregistrée(s), combined_id={combined_id}')
-            return jsonify({
-                'success': True,
-                'egress_id': combined_id,
-                'started': len(students_in_room) - len(errors),
-                'errors': len(errors)
-            })
+        elif action == 'status':
+            found = _active_grid_egress(lk_http, headers, room_name, rf'recordings/exam-{exam_id}/grille-salle/')
+            return jsonify({'recording': bool(found), 'known': found is not None,
+                            'egress_id': ('multi:' + ','.join(found)) if found else None, 'grids': len(found or [])})
 
         elif action == 'stop':
             egress_id = data.get('egress_id')
             if not egress_id:
-                return jsonify({'error': 'egress_id requis pour arrêter'}), 400
+                # Page rechargée : on retrouve les grilles de la salle encore actives plutôt que de bloquer l'arrêt.
+                found = _active_grid_egress(lk_http, headers, room_name, rf'recordings/exam-{exam_id}/grille-salle/')
+                if not found:
+                    return jsonify({'error': 'Aucun enregistrement de la salle en cours.'}), 400
+                egress_id = 'multi:' + ','.join(found)
 
             if egress_id.startswith('multi:'):
                 ids_to_stop = [e for e in egress_id[6:].split(',') if e]
@@ -2700,13 +2667,18 @@ def toggle_group_recording(exam_id):
             attempts_list = session.query(ExamAttempt).filter_by(exam_id=exam_id).all()
 
         active_attempts = [a for a in attempts_list if a.status == AttemptStatus.IN_PROGRESS]
-        if not active_attempts:
+        # L'arrêt doit rester possible quand tous les étudiants ont déjà rendu leur copie (sinon la grille tourne seule).
+        if not active_attempts and action not in ('stop', 'status'):
             return jsonify({'error': 'Aucun étudiant actif dans votre groupe'}), 400
 
         # Capturer uniquement les données nécessaires — la session ferme juste
         # après, AVANT les appels réseau LiveKit potentiellement longs.
         active_ids  = [a.id for a in active_attempts]
         student_ids = {a.id: a.student_id for a in active_attempts}
+        _grp_names = {u.id: (u.full_name or f'Étudiant #{u.id}') for u in session.query(User).filter(
+            User.id.in_(list(student_ids.values()))).all()}
+        _grp_students = sorted(((f'student-{sid}', _grp_names.get(sid, f'Étudiant #{sid}'))
+                                for sid in set(student_ids.values())), key=lambda p: p[1].lower())
     finally:
         session.close()
 
@@ -2742,133 +2714,28 @@ def toggle_group_recording(exam_id):
         all_egress_ids = []
 
         if action == 'start':
-            lk_unreachable = False
-            # Récupérer les participants LiveKit pour avoir les track IDs
-            try:
-                r = urlreq.Request(f'{lk_http}/twirp/livekit.RoomService/ListParticipants',
-                    data=json.dumps({'room': room_name}).encode(), headers=headers)
-                with urlreq.urlopen(r, timeout=5) as resp:
-                    parts = {p['identity']: p for p in json.loads(resp.read()).get('participants', [])}
-            except Exception:
-                parts = {}
-                lk_unreachable = True
+            # Une (ou plusieurs, au-delà de GRID_REC_MAX_TILES étudiants) vidéo(s) en grille : chaque case = un étudiant
+            # du groupe, nom et heure incrustés. Voir services/grid_recording.py.
+            from services import grid_recording as _grid
+            ts = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+            ids, files, errs = _grid.start_grids(
+                lk_http, headers, room_name, f'recordings/exam-{exam_id}/grille-proctor-{user_id}', ts,
+                _grp_students, with_screen=bool(data.get('with_screen', True)), s3_cfg=s3_cfg,
+                title='Groupe de surveillance', ws_url=config['url'])
+            return _grid_response(ids, files, errs, len(_grp_students))
 
-            for aid in active_ids:
-                sid = student_ids.get(aid)
-                if sid is None:
-                    errors.append({'attempt_id': aid, 'error': 'student id missing'})
-                    continue
-
-                identity = f'student-{sid}'
-                participant = parts.get(identity, {})
-                tracks = participant.get('tracks', [])
-
-                # type VIDEO=1, AUDIO=0 (LiveKit TrackType proto)
-                cam_track = next((t['sid'] for t in tracks
-                    if t.get('type') in ('VIDEO', 1)
-                    and t.get('source') not in ('SCREEN_SHARE', 3)
-                    and not t.get('muted', False)), None)
-                screen_track = next((t['sid'] for t in tracks
-                    if t.get('type') in ('VIDEO', 1)
-                    and t.get('source') in ('SCREEN_SHARE', 3)), None)
-                audio_track = next((t['sid'] for t in tracks
-                    if t.get('type') in ('AUDIO', 0)
-                    and not t.get('muted', False)), None)
-
-                if not cam_track:
-                    errors.append({'attempt_id': aid, 'error': 'caméra non active dans LiveKit'})
-                    continue
-
-                ts = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
-                base = f'recordings/exam-{exam_id}/groupe-proctor-{user_id}'
-
-                student_egress_ids = []
-
-                # — Enregistrement caméra (prefixe "groupe-cam-" pour le distinguer du REC individuel)
-                cam_path = f'{base}/groupe-cam-{sid}-{ts}.mp4'
-                cam_body = {'room_name': room_name, 'video_track_id': cam_track,
-                            'file_outputs': [{'filepath': cam_path, 's3': s3_cfg}]}
-                if audio_track:
-                    cam_body['audio_track_id'] = audio_track
-                try:
-                    req = urlreq.Request(f'{lk_http}/twirp/livekit.Egress/StartTrackCompositeEgress',
-                        data=json.dumps(cam_body).encode(), headers=headers)
-                    with urlreq.urlopen(req, timeout=8) as resp:
-                        eid = json.loads(resp.read()).get('egress_id')
-                        student_egress_ids.append(eid)
-                        all_egress_ids.append(eid)
-                except Exception as e:
-                    errors.append({'attempt_id': aid, 'track': 'cam', 'error': str(e)})
-                    continue
-
-                # — Enregistrement écran partagé (si présent, prefixe "groupe-ecran-")
-                if screen_track:
-                    scr_path = f'{base}/groupe-ecran-{sid}-{ts}.mp4'
-                    scr_body = {'room_name': room_name, 'video_track_id': screen_track,
-                                'file_outputs': [{'filepath': scr_path, 's3': s3_cfg}]}
-                    if audio_track:
-                        scr_body['audio_track_id'] = audio_track
-                    try:
-                        req = urlreq.Request(f'{lk_http}/twirp/livekit.Egress/StartTrackCompositeEgress',
-                            data=json.dumps(scr_body).encode(), headers=headers)
-                        with urlreq.urlopen(req, timeout=8) as resp:
-                            eid = json.loads(resp.read()).get('egress_id')
-                            student_egress_ids.append(eid)
-                            all_egress_ids.append(eid)
-                    except Exception:
-                        pass  # écran optionnel — pas d'erreur bloquante
-
-                if student_egress_ids:
-                    results.append({'attempt_id': aid, 'egress_ids': student_egress_ids,
-                                    'has_screen': screen_track is not None})
-
-            # Persister current_egress_id — courte session dédiée, ouverte
-            # seulement pour l'écriture, après tous les appels LiveKit.
-            s2 = get_session()
-            try:
-                for r in results:
-                    first_eid = r['egress_ids'][0] if r['egress_ids'] else None
-                    if first_eid:
-                        a = s2.query(ExamAttempt).filter_by(id=r['attempt_id']).first()
-                        if a:
-                            a.current_egress_id = first_eid
-                s2.commit()
-            finally:
-                s2.close()
-
-            if len(results) == 0:
-                # Panne du service (LiveKit injoignable ou demande d'enregistrement en échec) : ne pas accuser
-                # les caméras des étudiants — c'est ce message trompeur qui s'affichait pendant l'examen 149.
-                if lk_unreachable or any(e.get('track') == 'cam' for e in errors):
-                    return jsonify({
-                        'success': False,
-                        'error': "Le service d'enregistrement est momentanément indisponible.",
-                        'started': 0,
-                        'errors': len(errors),
-                        'failed': errors
-                    }), 503
-                return jsonify({
-                    'success': False,
-                    'error': (f"Aucun enregistrement démarré — {len(errors)} étudiant(s) non disponible(s). "
-                              "Vérifiez que les étudiants ont leur caméra active."),
-                    'started': 0,
-                    'errors': len(errors),
-                    'failed': errors
-                }), 400
-            screens = sum(1 for r in results if r.get('has_screen'))
-            return jsonify({
-                'success': True,
-                'started': len(results),
-                'screens_recorded': screens,
-                'errors': len(errors),
-                'recordings': results,
-                'all_egress_ids': all_egress_ids,
-                'failed': errors
-            })
+        elif action == 'status':
+            found = _active_grid_egress(lk_http, headers, room_name,
+                                        rf'recordings/exam-{exam_id}/grille-proctor-{user_id}/')
+            return jsonify({'recording': bool(found), 'known': found is not None,
+                            'egress_id': ('multi:' + ','.join(found)) if found else None, 'grids': len(found or [])})
 
         elif action == 'stop':
             # all_egress_ids envoyé par le frontend (contient caméra + écran)
             egress_ids_raw = data.get('egress_ids', [])
+            _eg = data.get('egress_id') or ''
+            if not egress_ids_raw and isinstance(_eg, str) and _eg.startswith('multi:'):
+                egress_ids_raw = [e for e in _eg[6:].split(',') if e]      # démarrage en grilles : « multi:<id>,<id>… »
             if not egress_ids_raw:
                 s2 = get_session()
                 try:
@@ -2904,7 +2771,7 @@ def toggle_group_recording(exam_id):
                             continue
                         # Chemin des fichiers du groupe : recordings/exam-<id>/groupe-proctor-<surveillant>/groupe-cam|ecran-<étudiant>-…
                         # → on ne retient que les enregistrements lancés par CE surveillant.
-                        if _re.search(rf'recordings/exam-{exam_id}/groupe-proctor-{user_id}/groupe-(?:cam|ecran)-', json.dumps(it)):
+                        if _re.search(rf'recordings/exam-{exam_id}/(?:groupe|grille)-proctor-{user_id}/(?:groupe|grille)-(?:cam|ecran)-', json.dumps(it)):
                             flat_ids.append((None, eid_found)); known.add(eid_found)
             except Exception:
                 pass   # on arrête au moins ce qu'on connaît déjà
@@ -3510,6 +3377,13 @@ def get_video_recordings(exam_id):
                 continue
 
             filename = key.split('/')[-1]
+            # Grilles : celles d'un surveillant ne sont visibles que de lui (et du personnel) ; la grille de la salle
+            # n'est pas montrée aux surveillants.
+            if '/grille-proctor-' in key and user.role == UserRole.SURVEILLANT \
+                    and f'/grille-proctor-{user_id}/' not in key:
+                continue
+            if '/grille-salle/' in key and user.role == UserRole.SURVEILLANT:
+                continue
             size_mb = round(obj['Size'] / (1024 * 1024), 2)
             last_modified = obj['LastModified'].isoformat() if obj.get('LastModified') else None
 
@@ -3525,6 +3399,7 @@ def get_video_recordings(exam_id):
             m_room = _re.search(r'/room-\d{8}-\d{6}', key)
 
             # Détecter le type d'enregistrement pour l'étiquette
+            m_grid = _re.match(r'grille-(cam|ecran)-p(\d+)sur(\d+)-', filename)
             is_group_cam    = 'groupe-cam-'   in filename
             is_group_screen = 'groupe-ecran-' in filename
             is_individual   = _re.search(r'student-\d+-attempt-', filename) is not None
@@ -3564,7 +3439,14 @@ def get_video_recordings(exam_id):
             except Exception:
                 url = None
 
-            if is_group_cam:
+            grid_part = None
+            if m_grid:
+                kind_g = 'caméras' if m_grid.group(1) == 'cam' else 'écrans'
+                grid_part = f'{int(m_grid.group(2))}/{int(m_grid.group(3))}'
+                scope_g = 'salle' if '/grille-salle/' in key else 'groupe'
+                student_name = f'Grille {kind_g} — {scope_g} — partie {grid_part}'
+                rec_type = 'grille-caméras' if m_grid.group(1) == 'cam' else 'grille-écrans'
+            elif is_group_cam:
                 rec_type = 'groupe-caméra'
             elif is_group_screen:
                 rec_type = 'groupe-écran'
@@ -3585,6 +3467,7 @@ def get_video_recordings(exam_id):
                 'submitted_at': submitted_at,
                 'url': url,
                 'rec_type': rec_type,
+                'grid_part': grid_part,
             })
 
         # Trier par nom d'étudiant puis par date

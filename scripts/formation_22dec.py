@@ -27,9 +27,9 @@ PEOPLE = [  # (prénoms NOM, e-mail)
     ('Madiop DIOUF', f'madiop.diouf@{D}'), ('Papa Momar FALL', f'papamomar2.fall@{D}'),
     ('Abdoul Aziz FALL', f'abdoulaziz1.fall@{D}'),
 ]
-UE = ('TST122', 'Formation CEI du 22 décembre (test)')
-ECS = [('TST1221', 'Création de sujet et de barème (test)'), ('TST1222', "Planification et lancement d'un examen (test)"),
-       ('TST1223', 'Surveillance en direct (test)'), ('TST1224', 'Correction et publication des notes (test)')]
+UE = ('TST122', 'Systèmes et données (test)')
+ECS = [('TST1221', 'Bases de données (test)'), ('TST1222', "Systèmes d'exploitation (test)"),
+       ('TST1223', 'Génie logiciel (test)'), ('TST1224', "Mathématiques pour l'informatique (test)")]
 mails = [e.lower() for _, e in PEOPLE]
 assert len(PEOPLE) == 18 and len(set(mails)) == 18
 conn = psycopg2.connect((os.environ.get('DATABASE_URL') or os.environ['SQLALCHEMY_DATABASE_URI']).replace('postgresql+psycopg2', 'postgresql'))

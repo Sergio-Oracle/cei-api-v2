@@ -65,6 +65,39 @@ try:
     r = c.put(f'/api/admin/online_exams/{old.id}', json={'enable_rich_answers': True}, headers=H(adm))
     check('réglage « mise en forme » accepté', r.status_code == 200, (r.status_code, r.get_json()))
     s.expire_all(); check('enregistré', s.get(OnlineExam, old.id).enable_rich_answers is True)
+
+    print('\n== Exports PDF et Word avec vrais tableaux et formules ==')
+    import io, zipfile, re as _re
+    F = '<span data-latex="\\frac{a+b}{c}">x</span>'
+    rich_ans = {'pq_1': 'x', 'pq_1__rich': '<p>Bilan <strong>équilibré</strong> et <u>sain</u> ' + F + '</p>' + TABLE + '<ul><li><p>point un</p></li></ul>'}
+    from services.rich_answers import normalize_answers
+    s.get(ExamAttempt, at.id).answers = json.dumps(normalize_answers(rich_ans)); s.commit()
+    prof = User(email=f'rich.{tag}.prof@test.invalid', full_name='Rich Prof', role=UserRole.ADMIN, is_active=True, email_verified=True, has_email=True, password_hash='x')
+    s.add(prof); s.commit(); made['users'].append(prof.id)
+    r = c.get(f'/api/exam_attempts/{at.id}/report/pdf', headers=H(adm))
+    check('PDF : généré', r.status_code == 200 and r.data[:4] == b'%PDF', (r.status_code, r.data[:80]))
+    pdf_plain = r.data
+    r = c.get(f'/api/exam_attempts/{at.id}/report/docx', headers=H(adm))
+    check('Word : généré', r.status_code == 200 and r.data[:2] == b'PK', (r.status_code, r.data[:80]))
+    z = zipfile.ZipFile(io.BytesIO(r.data)); xml = z.read('word/document.xml').decode('utf8')
+    check('Word : vrai tableau (2 en-têtes + cellules)', xml.count('<w:tbl>') >= 2 and 'Actif' in xml and 'Passif' in xml and '>100<' in xml)
+    check('Word : gras et souligné', '<w:b/>' in xml and '<w:u ' in xml)
+    check('Word : liste à puces', 'ListBullet' in xml or 'List Bullet' in xml)
+    try:
+        import matplotlib  # noqa
+        check('Word : formule insérée en image', '<pic:pic' in xml)
+    except ImportError:
+        check('Word : formule en texte lisible (matplotlib absent)', '(a+b)/(c)' in xml)
+    check('Word : texte brut « | a | b | » non répété', '| Actif |' not in xml)
+    r = c.get(f'/api/exam_attempts/{at.id}/report/docx', headers=H(st))
+    check('Word : refusé à un étudiant', r.status_code == 403)
+    r = c.get('/api/exam_attempts/99999999/report/docx', headers=H(adm))
+    check('Word : tentative inconnue = 404', r.status_code == 404)
+    s.get(ExamAttempt, at.id).answers = json.dumps({'pq_1': 'texte simple'}); s.commit()
+    r = c.get(f'/api/exam_attempts/{at.id}/report/docx', headers=H(adm))
+    check('Word : copie sans mise en forme toujours exportable', r.status_code == 200 and b'texte simple' in zipfile.ZipFile(io.BytesIO(r.data)).read('word/document.xml'))
+    r = c.get(f'/api/exam_attempts/{at.id}/report/pdf', headers=H(adm))
+    check('PDF : copie sans mise en forme toujours exportable', r.status_code == 200 and r.data[:4] == b'%PDF')
 finally:
     s.rollback()
     for eid in made['exams']:

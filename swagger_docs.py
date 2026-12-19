@@ -4613,6 +4613,20 @@ OPENAPI_SPEC = {
                 "200": {"description": "PDF bilan", "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}
             }
         }},
+        "/api/exam_attempts/{attempt_id}/report/pdf": {"get": {
+            "tags": ["Examens en ligne"], "summary": "Rapport PDF d'une copie",
+            "description": "Rapport individuel d'une tentative (professeur, administrateur, responsable d'examen ; le professeur doit pouvoir voir l'examen). "
+                           "Les réponses à mise en forme (clés « __rich ») y sont dessinées pour de vrai : tableaux, gras/italique/souligné, listes ; les formules LaTeX "
+                           "sont insérées en images (matplotlib, texte linéaire lisible si le module est absent ou la formule non comprise, ex. matrices).",
+            "parameters": [{"name": "attempt_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+            "responses": {"200": {"description": "Fichier PDF", "content": {"application/pdf": {}}}, "403": {"description": "Accès non autorisé"}, "404": {"description": "Tentative non trouvée"}}}},
+        "/api/exam_attempts/{attempt_id}/report/docx": {"get": {
+            "tags": ["Examens en ligne"], "summary": "Rapport Word (.docx) d'une copie",
+            "description": "Même contenu et mêmes droits que le rapport PDF, au format Word : les tableaux de l'étudiant sont de vrais tableaux Word (cellules fusionnées conservées), "
+                           "avec gras/souligné/listes, et les formules sont insérées en images.",
+            "parameters": [{"name": "attempt_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
+            "responses": {"200": {"description": "Fichier .docx", "content": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document": {}}},
+                          "403": {"description": "Accès non autorisé"}, "404": {"description": "Tentative non trouvée"}}}},
         "/api/online_exams/{exam_id}/security-report/pdf": {"get": {
             "tags": ["Examens en ligne"],
             "summary": "Rapport de sécurité PDF agrégé d'un examen (prof/admin)",

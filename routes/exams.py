@@ -9117,6 +9117,34 @@ def get_professor_analytics():
 # PDF RAPPORT INDIVIDUEL PAR TENTATIVE
 # ============================================================================
 
+
+def _report_answer_flowables(student_text, answers_data, ans_style, width_pt, tmpfiles):
+    """Réponses de l'étudiant pour le rapport PDF : texte tel quel, mais les réponses à mise en forme (tableaux, gras, formules)
+    sont dessinées pour de vrai à partir de leur version HTML (`__rich`)."""
+    from reportlab.platypus import Paragraph, Spacer
+    from reportlab.lib.units import cm
+    from services.rich_export import split_answer_text, to_flowables
+    segs = split_answer_text(student_text, answers_data)
+    has_rich = any(k == 'rich' for k, _ in segs)
+    out = []
+
+    def _text(t):
+        for chunk in t.split('\n'):
+            if chunk.strip():
+                out.append(Paragraph(chunk.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'), ans_style))
+            else:
+                out.append(Spacer(1, 0.1*cm))
+
+    if not has_rich:
+        _text((student_text[:4000] + '…') if len(student_text) > 4000 else student_text)
+        return out
+    for kind, val in segs:
+        if kind == 'text':
+            _text(val[:4000])
+        else:
+            out.extend(to_flowables(val, ans_style, width_pt, tmpfiles))
+    return out
+
 @exams_bp.route('/api/exam_attempts/<int:attempt_id>/report/pdf', methods=['GET'])
 @paseto_required
 def download_attempt_report_pdf(attempt_id):
@@ -9153,6 +9181,9 @@ def download_attempt_report_pdf(attempt_id):
             answers_data = json.loads(attempt.answers) if attempt.answers else {}
             subject_content = attempt.exam.subject.content if attempt.exam and attempt.exam.subject else ''
             student_text = _build_readable_student_answers(subject_content, answers_data, seed=attempt.id) if isinstance(answers_data, dict) else ''
+            if not student_text and isinstance(answers_data, dict):
+                from services.rich_export import fallback_text
+                student_text = fallback_text(answers_data)
             if not student_text:
                 student_text = (
                     answers_data.get('content') or answers_data.get('reponse') or
@@ -9261,12 +9292,9 @@ def download_attempt_report_pdf(attempt_id):
         story.append(Spacer(1, 0.2*cm))
         ans_style = ParagraphStyle('ans', parent=styles['Normal'], fontSize=8.5, leading=13,
                                    textColor=rl_colors.HexColor('#334155'))
-        truncated_ans = (student_text[:4000] + '…') if len(student_text) > 4000 else student_text
-        for chunk in truncated_ans.split('\n'):
-            if chunk.strip():
-                story.append(Paragraph(chunk.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;'), ans_style))
-            else:
-                story.append(Spacer(1, 0.1*cm))
+        _tmp_imgs = []
+        story.extend(_report_answer_flowables(student_text, answers_data if isinstance(answers_data, dict) else {},
+                                              ans_style, 18*cm, _tmp_imgs))
 
         if attempt.feedback:
             story.append(Spacer(1, 0.4*cm))
@@ -9285,7 +9313,12 @@ def download_attempt_report_pdf(attempt_id):
                 else:
                     story.append(Spacer(1, 0.1*cm))
 
-        doc.build(story)
+        try:
+            doc.build(story)
+        finally:
+            for _f in _tmp_imgs:
+                try: os.remove(_f)
+                except OSError: pass
         student_name = attempt.student.full_name if attempt.student else 'etudiant'
         session.close()
 
@@ -9303,6 +9336,132 @@ def download_attempt_report_pdf(attempt_id):
         try: session.close()
         except: pass
         return jsonify({'error': str(e)}), 500
+
+
+@exams_bp.route('/api/exam_attempts/<int:attempt_id>/report/docx', methods=['GET'])
+@paseto_required
+def download_attempt_report_docx(attempt_id):
+    """Rapport individuel d'une copie au format Word (.docx) : les réponses à mise en forme y sont de vrais tableaux Word,
+    avec gras/souligné/listes, et les formules sont insérées en images."""
+    session = None
+    try:
+        from docx import Document
+        from docx.shared import Pt, Cm
+        from services.rich_export import split_answer_text, add_to_docx
+
+        user_id = get_current_user_id()
+        session = get_session()
+        user = session.query(User).filter_by(id=user_id).first()
+        if not user or user.role not in [UserRole.PROFESSOR, UserRole.ADMIN, UserRole.RESPONSABLE_EXAMEN]:
+            session.close()
+            return jsonify({'error': 'Accès non autorisé'}), 403
+        attempt = session.query(ExamAttempt).options(
+            joinedload(ExamAttempt.exam).joinedload(OnlineExam.subject),
+            joinedload(ExamAttempt.student),
+        ).filter_by(id=attempt_id).first()
+        if not attempt:
+            session.close()
+            return jsonify({'error': 'Tentative non trouvée'}), 404
+        if user.role == UserRole.PROFESSOR and not can_view_exam(session, attempt.exam, user_id):
+            session.close()
+            return jsonify({'error': 'Accès non autorisé'}), 403
+
+        try:
+            answers_data = json.loads(attempt.answers) if attempt.answers else {}
+        except Exception:
+            answers_data = {}
+        if not isinstance(answers_data, dict):
+            answers_data = {}
+        subject_content = attempt.exam.subject.content if attempt.exam and attempt.exam.subject else ''
+        try:
+            student_text = _build_readable_student_answers(subject_content, answers_data, seed=attempt.id)
+        except Exception:
+            student_text = ''
+        if not student_text:
+            from services.rich_export import fallback_text
+            student_text = fallback_text(answers_data)
+        if not student_text:
+            student_text = (answers_data.get('content') or answers_data.get('reponse') or answers_data.get('answer')
+                            or answers_data.get('text') or 'Non disponible')
+        if not isinstance(student_text, str):
+            student_text = str(student_text)
+
+        status_labels = {'submitted': 'Soumis', 'auto_submitted': 'Auto-soumis', 'in_progress': 'En cours', 'banned': 'Exclu'}
+        duration_str = '—'
+        if attempt.submitted_at and attempt.started_at:
+            duration_str = f"{int((attempt.submitted_at - (attempt.exam_seen_at or attempt.started_at)).total_seconds() / 60)} min"
+
+        doc = Document()
+        sec = doc.sections[0]
+        sec.left_margin = sec.right_margin = Cm(2); sec.top_margin = sec.bottom_margin = Cm(2)
+        doc.styles['Normal'].font.size = Pt(11)
+        doc.add_heading('CEI — Rapport de copie', level=1)
+        doc.add_paragraph(f"Généré le {datetime.utcnow().strftime('%d/%m/%Y %H:%M')} UTC")
+        info = [
+            ('Étudiant', attempt.student.full_name if attempt.student else '—'),
+            ('Examen', attempt.exam.title if attempt.exam else '—'),
+            ('Matière', attempt.exam.subject.title if attempt.exam and attempt.exam.subject else '—'),
+            ('Statut', status_labels.get(attempt.status.value, attempt.status.value)),
+            ('Note', f"{attempt.score}/20" if attempt.score is not None else '—'),
+            ('Durée', duration_str),
+        ]
+        tbl = doc.add_table(rows=len(info), cols=2)
+        tbl.style = 'Table Grid'
+        for i, (k, v) in enumerate(info):
+            tbl.cell(i, 0).text = k
+            tbl.cell(i, 1).text = str(v)
+            for r in tbl.cell(i, 0).paragraphs[0].runs:
+                r.bold = True
+        doc.add_heading('Réponses de l\'étudiant', level=2)
+
+        def _text(t):
+            for chunk in t.split('\n'):
+                if chunk.strip():
+                    doc.add_paragraph(chunk.strip() if not chunk.startswith('  ') else chunk)
+        segs = split_answer_text(student_text, answers_data)
+        if not any(k == 'rich' for k, _ in segs):
+            _text(student_text[:30000])
+        else:
+            pending = ''
+            for kind, val in segs:
+                if kind == 'text':
+                    pending += val
+                else:
+                    # la fin du texte courant (« Question N (…) — Réponse : ») devient le titre de la réponse mise en forme
+                    lines = pending.rstrip(' ').split('\n')
+                    head = lines.pop() if lines and lines[-1].strip() else ''
+                    _text('\n'.join(lines))
+                    if head.strip():
+                        p = doc.add_paragraph(); r = p.add_run(head.strip()); r.bold = True
+                    add_to_docx(doc, doc, val)
+                    pending = ''
+            _text(pending)
+        if attempt.feedback:
+            doc.add_heading('Correction IA', level=2)
+            for chunk in attempt.feedback[:30000].split('\n'):
+                if chunk.strip():
+                    doc.add_paragraph(chunk)
+
+        student_name = attempt.student.full_name if attempt.student else 'etudiant'
+        session.close(); session = None
+        buffer = io.BytesIO()
+        doc.save(buffer)
+        buffer.seek(0)
+        safe_sn = re.sub(r'[^\w\s-]', '', student_name).strip().replace(' ', '_')
+        return send_file(
+            buffer,
+            mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            as_attachment=True,
+            download_name=f"rapport_{safe_sn}_attempt{attempt_id}.docx"
+        )
+    except Exception as e:
+        print(f"download_attempt_report_docx {attempt_id}: {e}")
+        import traceback; traceback.print_exc()
+        try:
+            if session: session.close()
+        except Exception:
+            pass
+        return jsonify({'error': 'Impossible de générer le document Word'}), 500
 
 
 # ── Prévisualisation enseignant (comme « Prévisualiser » dans Moodle) ───────

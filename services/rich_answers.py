@@ -18,6 +18,8 @@ MAX_TEXT_CHARS = 30000
 MAX_ROWS = 60
 MAX_COLS = 12
 MAX_DEPTH = 12
+MAX_FORMULAS = 200            # par réponse
+MAX_LATEX = 500               # caractères par formule
 
 _ALIASES = {'b': 'strong', 'i': 'em', 'ins': 'u', 'strike': 's', 'del': 's'}
 _INLINE = {'strong', 'em', 'u', 's', 'sub', 'sup', 'code'}
@@ -40,6 +42,17 @@ def is_rich_key(key) -> bool:
     return isinstance(key, str) and key.endswith(RICH_SUFFIX)
 
 
+def _clean_latex(v) -> str:
+    """LaTeX d'une formule : sans caractères de contrôle, sans délimiteurs (\\( \\) \\[ \\] $$) qui casseraient l'affichage, borné. '' si inutilisable."""
+    if not isinstance(v, str):
+        return ''
+    v = re.sub(r'[\x00-\x1f\x7f]+', ' ', v)
+    for d in ('\\(', '\\)', '\\[', '\\]', '$$'):
+        v = v.replace(d, '')
+    v = v.strip()
+    return v if 0 < len(v) <= MAX_LATEX else ''
+
+
 class _Cleaner(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -50,6 +63,7 @@ class _Cleaner(HTMLParser):
         self.rows = 0
         self.cols = 0
         self.table_depth = 0
+        self.formulas = 0
 
     # -- contexte -------------------------------------------------------
     def _nearest_struct(self):
@@ -73,6 +87,17 @@ class _Cleaner(HTMLParser):
             return
         if tag in _DROP_WITH_CONTENT:
             self.skip, self.skip_tag = 1, tag
+            return
+        if tag == 'span':
+            # Formule : <span data-latex="…">\(…\)</span>, seul <span> admis. Le LaTeX est re-généré par le serveur (contenu du span ignoré),
+            # borné et débarrassé des délimiteurs ; le rendu (KaTeX, trust désactivé) se fait côté navigateur. Le texte brut en garde \(…\).
+            latex = dict(attrs).get('data-latex')
+            if latex is not None:
+                clean = _clean_latex(latex)
+                if clean and self.formulas < MAX_FORMULAS:
+                    self.formulas += 1
+                    self.out.append(f'<span data-latex="{escape(clean, quote=True)}">\\({escape(clean, quote=False)}\\)</span>')
+                self.skip, self.skip_tag = 1, 'span'
             return
         if tag not in _ALLOWED or len(self.stack) >= MAX_DEPTH:
             return
@@ -271,3 +296,15 @@ def plain_answers(data):
     if not isinstance(data, dict):
         return data
     return {k: v for k, v in data.items() if not is_rich_key(k)}
+
+
+def plain_raw(raw):
+    """Charge de réponses brute (chaîne JSON) sans les clés « __rich » : pour les replis qui transmettent la copie telle quelle à l'IA ou à un rapport."""
+    if isinstance(raw, str) and RICH_SUFFIX in raw:
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return json.dumps(plain_answers(data), ensure_ascii=False)
+        except Exception:
+            pass
+    return raw

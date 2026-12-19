@@ -40,7 +40,7 @@ from services.ai_service import (
 from s3_client import upload_subject_media, get_snapshot_url
 from routes.question_bank import _similarity, DUPLICATE_THRESHOLD
 from services.ec_rights import can_manage_exam, can_view_exam, visible_exam_filter
-from services.rich_answers import normalize_answers, is_rich_key, plain_answers
+from services.rich_answers import normalize_answers, is_rich_key, plain_answers, plain_raw
 
 exams_bp = Blueprint('exams', __name__)
 
@@ -3140,7 +3140,7 @@ def _run_auto_correction_core(attempt_id: int, notify_failure: bool = True):
         if remaining_max > 0.01:
             student_answers = _build_readable_student_answers(subject.content, answers_data, exclude_nums=det_nums, seed=attempt.id)
             if not student_answers and not det_nums:
-                student_answers = attempt.answers or ''
+                student_answers = plain_raw(attempt.answers) or ''
 
         ai_structured = []
         if remaining_max <= 0.01 or not student_answers.strip():
@@ -3610,7 +3610,7 @@ def _run_ai_correction_impl(attempt, corrected_by_id=None) -> float:
         student_answers = _build_readable_student_answers(subject.content, answers_data, exclude_nums=det_nums, seed=attempt.id) if isinstance(answers_data, dict) else \
             (answers_data if isinstance(answers_data, str) else '')
         if (not student_answers or not student_answers.strip()) and not det_nums:
-            student_answers = attempt.answers or ''
+            student_answers = plain_raw(attempt.answers) or ''
 
     ai_structured = []
     if remaining_max <= 0.01 or not student_answers.strip():
@@ -8687,7 +8687,7 @@ def download_corrections_zip(exam_id):
                             answers_data.get('answer')  or answers_data.get('text') or 'Non disponible'
                         ) if isinstance(answers_data, dict) else 'Non disponible'
                 except Exception:
-                    student_text = attempt.answers or 'Non disponible'
+                    student_text = plain_raw(attempt.answers) or 'Non disponible'
 
                 duration_str = '—'
                 if attempt.submitted_at and attempt.started_at:
@@ -9159,7 +9159,7 @@ def download_attempt_report_pdf(attempt_id):
                     answers_data.get('answer')  or answers_data.get('text') or 'Non disponible'
                 ) if isinstance(answers_data, dict) else 'Non disponible'
         except Exception:
-            student_text = attempt.answers or 'Non disponible'
+            student_text = plain_raw(attempt.answers) or 'Non disponible'
 
         duration_str = '—'
         if attempt.submitted_at and attempt.started_at:

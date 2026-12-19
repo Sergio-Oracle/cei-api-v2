@@ -2440,7 +2440,8 @@ OPENAPI_SPEC = {
                            "sous la clé « pq_<n>__rich » (sous-questions : « pq_<n>_<lettre>__rich »). Le serveur l'assainit par liste fermée de balises "
                            "(p, br, strong, em, u, s, sub, sup, code, ul, ol, li, table, thead, tbody, tr, th, td ; aucun attribut hormis colspan/rowspan bornés ; "
                            "script, style, liens et images supprimés) et RECALCULE le texte brut « pq_<n> » à partir d'elle (tableaux → lignes « | a | b | »). "
-                           "Un tableau sans aucun texte n'est pas une réponse. Limites : 60 000 caractères de HTML, 60 lignes, 12 colonnes par réponse.",
+                           "Un tableau sans aucun texte n'est pas une réponse. Limites : 60 000 caractères de HTML, 60 lignes, 12 colonnes par réponse. Formules : <span data-latex=\"…\"> (seul span admis, LaTeX régénéré côté serveur, 500 caractères, 200 formules max) ; "
+                           "dans le texte brut elles apparaissent sous la forme \\(…\\). Zone de repli (sans questions détaillées) : clés « answer » / « answer__rich ».",
             "parameters": [{"name": "attempt_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
             "requestBody": {"content": {"application/json": {"schema": {
                 "type": "object",

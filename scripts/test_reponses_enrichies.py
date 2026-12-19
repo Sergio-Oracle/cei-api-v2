@@ -2,7 +2,7 @@
 """Réponses à mise en forme (gras, souligné, listes, tableaux) — assainissement + version texte.
 
     cd cei-api-v2 && .venv-base/bin/python scripts/test_reponses_enrichies.py"""
-import os, sys, json
+import os, sys, json, re
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from services import rich_answers as R
 
@@ -43,6 +43,22 @@ big_cols = '<table><tr>' + '<td>x</td>' * 100 + '</tr></table>'
 check('colonnes bornées', R.sanitize_html(big_cols).count('<td>') <= R.MAX_COLS)
 check('taille bornée', len(R.sanitize_html('<p>' + 'a' * 500000 + '</p>')) <= R.MAX_HTML_CHARS + 20)
 check('profondeur bornée', R.sanitize_html('<ul>' * 300 + 'x').count('<ul>') <= R.MAX_DEPTH)
+
+print('== Formules ==')
+f = '<p>Aire : <span data-latex="\\frac{a}{b}">\\(\\frac{a}{b}\\)</span> cm</p>'
+check('formule conservée', R.sanitize_html(f) == f, R.sanitize_html(f))
+check('texte brut : formule entre \\( \\)', R.to_text(R.sanitize_html(f)) == 'Aire : \\(\\frac{a}{b}\\) cm', R.to_text(R.sanitize_html(f)))
+check('contenu du span ignoré (re-généré depuis data-latex)', R.sanitize_html('<p><span data-latex="x^2"><script>alert(1)</script>PIRATAGE</span></p>') == '<p><span data-latex="x^2">\\(x^2\\)</span></p>', R.sanitize_html('<p><span data-latex="x^2"><script>alert(1)</script>PIRATAGE</span></p>'))
+check('span sans data-latex supprimé, texte gardé', R.sanitize_html('<p><span onclick="x()" style="color:red">a</span></p>') == '<p>a</p>', R.sanitize_html('<p><span onclick="x()" style="color:red">a</span></p>'))
+check('attributs en trop retirés', R.sanitize_html('<p><span data-latex="x" onclick="x()" class="y">z</span></p>') == '<p><span data-latex="x">\\(x\\)</span></p>')
+_inj = [R.sanitize_html('<p><span data-latex=\'"><script>alert(1)</script>\'>x</span></p>'), R.sanitize_html('<p><span data-latex=\'x" onerror="1\'>x</span></p>')]
+check('guillemets / chevrons échappés : jamais une balise ni un attribut de plus', all(re.fullmatch(r'<p><span data-latex="[^"<>]*">[^<>]*</span></p>', o) for o in _inj), _inj)
+check('délimiteurs retirés du LaTeX', R.sanitize_html('<p><span data-latex="a\\) b \\( c $$ d">x</span></p>') == '<p><span data-latex="a b  c  d">\\(a b  c  d\\)</span></p>', R.sanitize_html('<p><span data-latex="a\\) b \\( c $$ d">x</span></p>'))
+check('formule démesurée supprimée', R.sanitize_html('<p>a<span data-latex="' + 'x' * 600 + '">y</span></p>') == '<p>a</p>')
+check('nombre de formules borné', R.sanitize_html('<p>' + '<span data-latex="x">x</span>' * 400 + '</p>').count('data-latex') <= R.MAX_FORMULAS)
+check('une formule seule est une réponse', R.sanitize_html('<p><span data-latex="x^2">x</span></p>') != '')
+check('formule dans une cellule', R.to_text(R.sanitize_html('<table><tr><td><p><span data-latex="x">x</span></p></td></tr></table>')) == '| \\(x\\) |', R.to_text(R.sanitize_html('<table><tr><td><p><span data-latex="x">x</span></p></td></tr></table>')))
+check('idempotent', R.sanitize_html(R.sanitize_html(f)) == R.sanitize_html(f))
 
 print('== Vide = vide ==')
 for e in ['', '   ', '<p></p>', '<p><br></p>', '<p> </p><p></p>', None, 42]:

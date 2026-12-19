@@ -40,6 +40,7 @@ from services.ai_service import (
 from s3_client import upload_subject_media, get_snapshot_url
 from routes.question_bank import _similarity, DUPLICATE_THRESHOLD
 from services.ec_rights import can_manage_exam, can_view_exam, visible_exam_filter
+from services.rich_answers import normalize_answers, is_rich_key, plain_answers
 
 exams_bp = Blueprint('exams', __name__)
 
@@ -356,6 +357,7 @@ def create_online_exam():
             scheduled_correction_at=scheduled_correction_at,
             enable_calculator=data.get('enable_calculator', False),
             enable_scratchpad=data.get('enable_scratchpad', False),
+            enable_rich_answers=bool(data.get('enable_rich_answers', True)),   # nouveaux examens : activé par défaut
             allow_secondary_camera=data.get('allow_secondary_camera', False),
             require_biometric=data.get('require_biometric', False),
             run_environment_scan=data.get('run_environment_scan', False),
@@ -1265,7 +1267,7 @@ def save_exam_answers(attempt_id):
                             'already_submitted': True, 'banned': False}), 400
 
         data = request.get_json(silent=True) or {}
-        incoming = data.get('answers', '{}')
+        incoming = normalize_answers(data.get('answers', '{}'))        # mise en forme assainie, texte brut recalculé par le serveur
         # Un envoi vide (page rechargée, état pas encore restauré) n'efface
         # jamais ce qui a déjà été enregistré.
         if not (_is_blank_answers(incoming) and not _is_blank_answers(attempt.answers)):
@@ -3308,7 +3310,7 @@ def submit_exam_attempt(attempt_id):
         # Sauvegarder les dernières réponses
         data = request.get_json(silent=True) or {}
         if 'answers' in data and not (_is_blank_answers(data['answers']) and not _is_blank_answers(attempt.answers)):
-            attempt.answers = data['answers']
+            attempt.answers = normalize_answers(data['answers'])
 
         attempt.status = AttemptStatus.SUBMITTED
         attempt.submitted_at = utcnow()
@@ -5144,8 +5146,9 @@ def plagiarism_check(exam_id):
                 data = answers_raw if isinstance(answers_raw, dict) else _json.loads(answers_raw)
                 parts = []
                 if isinstance(data, dict):
-                    for v in data.values():
-                        parts.append(str(v))
+                    for k, v in data.items():
+                        if not is_rich_key(k):
+                            parts.append(str(v))
                 elif isinstance(data, list):
                     for item in data:
                         if isinstance(item, dict):

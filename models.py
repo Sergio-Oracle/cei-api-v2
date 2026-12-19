@@ -717,6 +717,11 @@ class OnlineExam(Base):
     # n'est jamais envoyé au serveur, ni noté, ni vu de l'enseignant. Opt-in par examen, décoché par défaut.
     enable_scratchpad = Column(Boolean, default=False)
 
+    # Éditeur à mise en forme pour les questions ouvertes (gras, italique, souligné, listes, tableaux) — demande de la filière
+    # finance-comptabilité (normes IFRS : tracer un tableau). Activé par défaut sur les NOUVEAUX examens ; les examens existants
+    # gardent la zone de texte simple (colonne ajoutée à FALSE).
+    enable_rich_answers = Column(Boolean, default=False)
+
     # Deuxième caméra via smartphone (angle latéral, comble l'angle mort
     # hors écran) — opt-in par le professeur à la création de l'examen, le
     # bouton de couplage ne s'affiche à l'étudiant que si activé ici.
@@ -818,6 +823,7 @@ class OnlineExam(Base):
             'results_published': self.results_published or False,
             'enable_calculator': self.enable_calculator or False,
             'enable_scratchpad': self.enable_scratchpad or False,
+            'enable_rich_answers': self.enable_rich_answers or False,
             'allow_secondary_camera': self.allow_secondary_camera or False,
             'require_biometric': self.require_biometric if self.require_biometric is not None else False,
             'run_environment_scan': self.run_environment_scan if self.run_environment_scan is not None else False,
@@ -1922,6 +1928,8 @@ def init_db():
     _migrations = [
         ("SELECT 1 FROM information_schema.columns WHERE table_name='online_exams' AND column_name='enable_scratchpad'",
          "ALTER TABLE online_exams ADD COLUMN enable_scratchpad BOOLEAN DEFAULT FALSE"),
+        ("SELECT 1 FROM information_schema.columns WHERE table_name='online_exams' AND column_name='enable_rich_answers'",
+         "ALTER TABLE online_exams ADD COLUMN enable_rich_answers BOOLEAN DEFAULT FALSE"),
         ("SELECT 1 FROM information_schema.columns WHERE table_name='online_exams' AND column_name='results_published_at'",
          "ALTER TABLE online_exams ADD COLUMN results_published_at TIMESTAMP"),
         ("SELECT 1 FROM information_schema.columns WHERE table_name='online_exams' AND column_name='require_client'",

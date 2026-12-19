@@ -125,7 +125,7 @@ FIELD_RULES = {
     'max_no_face_count': _int_range(-1, 200, 'Seuil de visage absent'),
     'ban_on_devtools': _bool, 'auto_ban_enabled': _bool,
     'enable_copy_paste': _bool, 'enable_right_click': _bool, 'enable_file_download': _bool,
-    'enable_calculator': _bool, 'enable_scratchpad': _bool, 'allow_secondary_camera': _bool,
+    'enable_calculator': _bool, 'enable_scratchpad': _bool, 'enable_rich_answers': _bool, 'allow_secondary_camera': _bool,
     'auto_correct': _bool,
     'randomize_questions': _bool,
     'questions_per_page': _int_range(0, 50, 'Questions par page'),
@@ -142,6 +142,7 @@ _STRUCTURAL = {
     'require_biometric': "la vérification d'identité se fait à l'entrée ; elle ne peut plus changer une fois l'examen ouvert",
     'run_environment_scan': "le scan de l'environnement se fait à l'entrée ; il ne peut plus changer une fois l'examen ouvert",
     'require_client': "l'application CEI Examen s'exige à l'entrée ; elle ne peut plus changer une fois l'examen ouvert",
+    'enable_rich_answers': "l'éditeur de réponses est déjà en place chez les étudiants qui composent ; le changer en cours d'épreuve les déstabiliserait",
     'client_block_vm': "le refus des machines virtuelles se vérifie à l'entrée ; il ne peut plus changer une fois l'examen ouvert",
 }
 

@@ -29,6 +29,20 @@ from models        import (
     ExamAttempt, OnlineExam,
 )
 from services.ai_service import call_ai as _call_ai
+from services.rich_answers import plain_answers as _plain_answers
+
+
+def _plain_answers_text(raw) -> str:
+    """Réponses de la copie pour l'arbitre IA, sans la version HTML des réponses à mise en forme (le texte brut suffit)."""
+    if not raw:
+        return 'N/A'
+    if isinstance(raw, str) and '__rich' in raw:
+        try:
+            import json as _j
+            return _j.dumps(_plain_answers(_j.loads(raw)), ensure_ascii=False)
+        except Exception:
+            pass
+    return raw if isinstance(raw, str) else str(raw)
 
 reclamations_bp = Blueprint('reclamations', __name__)
 
@@ -411,7 +425,7 @@ Si REJECTED: Correction originale inchangée"""
                 f"EXAMEN: {exam.title if exam else 'N/A'}\n"
                 f"INSTRUCTIONS: {exam.instructions[:500] if exam and exam.instructions else 'N/A'}\n"
                 f"###DONNEE_DEBUT###\n"
-                f"RÉPONSES: {(attempt.answers or 'N/A')[:3000]}\n"
+                f"RÉPONSES: {_plain_answers_text(attempt.answers)[:3000]}\n"
                 f"CORRECTION: {(attempt.feedback or 'N/A')[:3000]} (Note: {original_score}/20)\n"
                 f"RÉCLAMATION: {rec.reason}\n"
                 f"###DONNEE_FIN###\n\nAnalyse et décide."

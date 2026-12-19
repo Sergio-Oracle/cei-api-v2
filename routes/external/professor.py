@@ -138,6 +138,7 @@ def external_professor_create_exam():
             end_time=end_time,
             status=ExamStatus.SCHEDULED,
             created_by_id=user_id,
+            enable_rich_answers=True,        # nouveaux examens : éditeur à mise en forme activé par défaut
         )
         session.add(exam)
         session.commit()

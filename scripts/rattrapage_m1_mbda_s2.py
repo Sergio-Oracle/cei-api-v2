@@ -31,7 +31,7 @@ try:
             if not cur.fetchone():
                 cur.execute("insert into student_ue_enrollments (student_id,ue_id,enrolled_at) values (%s,%s,now() at time zone 'utc')", (uid, ue)); added.append((uid, ue))
     cur.execute("delete from student_ue_enrollments where ue_id = any(%s) and student_id = any(%s)", (S1, ids))
-    cur.execute("select count(*) from student_ue_enrollments where ue_id = any(%s)", (S2,)); assert cur.fetchone()[0] == 42
+    cur.execute("select count(*) from student_ue_enrollments where ue_id = any(%s)", (S2,)); assert cur.fetchone()[0] == 252
     cur.execute("select count(*) from student_ue_enrollments where ue_id = any(%s)", (S1,)); assert cur.fetchone()[0] == 0
     conn.commit()
 except Exception as ex:

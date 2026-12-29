@@ -154,6 +154,8 @@ try:
         lk.reset([part(sid, audio=True)]); r = c.post(I, headers=H(adm), json={'action': 'start'}); j = r.get_json() or {}
         chk('démarrage accepté, identifiant mémorisé', r.status_code == 200 and j.get('egress_id') == 'EG_test1', (r.status_code, j))
         s.expire_all(); chk('  current_egress_id enregistré sur la copie', s.get(ExamAttempt, aid).current_egress_id == 'EG_test1')
+        st = lk.starts(); adv = (st[-1].get('advanced') if st else None) or {}
+        chk('  compression à l\'enregistrement : 480p, 10 i/s, plafond 500 kb/s, H.264', adv.get('height') == 480 and adv.get('framerate') == 10 and adv.get('video_bitrate') == 500 and adv.get('video_codec') == 'H264_HIGH', adv)
         r = c.post(I, headers=H(adm), json={'action': 'stop'}); chk("arrêt sans fournir l'identifiant (lu en base) : accepté", r.status_code == 200, (r.status_code, r.get_json()))
         s.expire_all(); chk('  current_egress_id effacé', s.get(ExamAttempt, aid).current_egress_id is None)
         lk.reset([part(sid)], start_error=socket.timeout('timed out')); r = c.post(I, headers=H(adm), json={'action': 'start'}); j = r.get_json() or {}

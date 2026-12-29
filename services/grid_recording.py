@@ -93,6 +93,20 @@ def encoding_options(kind):
     }
 
 
+def individual_encoding_options():
+    """Compression de l'enregistrement INDIVIDUEL d'un étudiant (StartTrackCompositeEgress). Sans réglage, LiveKit applique son profil
+    par défaut (720p, 30 i/s, ≈ 3 Mb/s, soit ≈ 1,3 Go par heure). Ici : 480p, 10 i/s, plafond 500 kb/s (une scène immobile consomme
+    bien moins), H.264 High, son AAC 40 kb/s à 32 kHz (voix intelligibles). Réglable par IND_REC_KBPS / IND_REC_FPS."""
+    return {
+        'width': 854, 'height': 480, 'depth': 24,
+        'framerate': _env_int('IND_REC_FPS', 10, 1, 30),
+        'video_codec': 'H264_HIGH',
+        'video_bitrate': _env_int('IND_REC_KBPS', 500, 150, 3000),
+        'key_frame_interval': 5,
+        'audio_codec': 'AAC', 'audio_bitrate': 40, 'audio_frequency': 32000,
+    }
+
+
 def build_request(room_name, filepath, layout, s3_cfg, with_audio, kind='cam'):
     """Corps JSON de StartRoomCompositeEgress."""
     return {

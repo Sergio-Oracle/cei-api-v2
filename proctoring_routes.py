@@ -2385,8 +2385,13 @@ def toggle_recording(attempt_id):
         egress_body = {
             'room_name':      room_name,
             'video_track_id': video_track_id,
-            'file_outputs':   [{'filepath': filepath, 's3': s3_cfg}]
+            'file_outputs':   [{'filepath': filepath, 's3': s3_cfg}],
         }
+        try:   # compression à l'enregistrement (vidéos beaucoup plus petites) ; sans réglage valide, profil par défaut de LiveKit
+            from services.grid_recording import individual_encoding_options
+            egress_body['advanced'] = individual_encoding_options()
+        except Exception:
+            pass
         if audio_track_id:
             egress_body['audio_track_id'] = audio_track_id
 

@@ -3177,6 +3177,9 @@ OPENAPI_SPEC = {
         "/api/exam_attempts/{attempt_id}/recording": {"post": {
             "tags": ["Proctoring"],
             "summary": "Démarrer ou arrêter l'enregistrement vidéo individuel (LiveKit → MinIO)",
+            "description": "Le fichier est compressé dès l'enregistrement : 480p, 10 images/s, H.264 High, plafond 500 kb/s, son AAC 40 kb/s "
+                           "(≈ 0,22 Go/h au maximum, contre ≈ 1,3 Go/h avec le profil par défaut de LiveKit). Réglable par les variables "
+                           "d'environnement IND_REC_KBPS (150–3000) et IND_REC_FPS (1–30).",
             "parameters": [{"name": "attempt_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
             "requestBody": {"required": True, "content": {"application/json": {"schema": {
                 "type": "object", "required": ["action"],

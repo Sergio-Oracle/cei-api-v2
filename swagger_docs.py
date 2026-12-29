@@ -3284,9 +3284,14 @@ OPENAPI_SPEC = {
         }},
         "/api/online_exams/{exam_id}/video_recordings": {"get": {
             "tags": ["Proctoring"], "summary": "Enregistrements vidéo stockés dans MinIO",
-            "description": "Retourne les URLs pré-signées des vidéos stockées dans S3/MinIO.",
+            "description": "Retourne les URLs pré-signées (valables 4 h) des vidéos de l'examen : individuelles, grilles caméras/écrans, groupes, salle. "
+                           "Droits : administrateur et responsable d'examen (tous les examens) ; enseignant créateur de l'examen ou affecté à son EC "
+                           "(responsable ou tuteur) ; surveillant (ses étudiants seulement). Autre enseignant : 403. "
+                           "Consultée depuis le bouton « Enregistrements » des listes d'examens (administrateur et enseignant). "
+                           "La consultation par un enseignant est inscrite au journal d'activité (une ligne par minute et par examen) ; "
+                           "celle de l'administrateur / du responsable d'examen l'est par le journal automatique.",
             "parameters": [{"name": "exam_id", "in": "path", "required": True, "schema": {"type": "integer"}}],
-            "responses": {"200": {"description": "Vidéos avec URLs pré-signées"}}
+            "responses": {"200": {"description": "Vidéos avec URLs pré-signées"}, "403": {"description": "Accès non autorisé à cet examen"}, "404": {"description": "Examen introuvable"}}
         }},
         "/api/proctoring/snapshot_local/{key}": {"get": {
             "tags": ["Proctoring"],

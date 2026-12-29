@@ -3290,6 +3290,18 @@ def get_video_recordings(exam_id):
             session.close()
             return jsonify({'error': 'Accès non autorisé'}), 403
 
+        # Traçabilité : l'administrateur et le responsable d'examen sont déjà journalisés automatiquement
+        # (services/audit.py) ; la consultation par un enseignant l'est ici, une fois par minute et par examen.
+        if user.role == UserRole.PROFESSOR:
+            try:
+                if cache_set_nx(f'audit:rec_view:{user_id}:{exam_id}', 60):
+                    from services.audit import record_event
+                    record_event(session, user, 'read', 'Consultation des enregistrements vidéo', 'exam', exam_id,
+                                 getattr(exam, 'title', None))
+            except Exception:
+                try: session.rollback()
+                except Exception: pass
+
         # Construire index attempt_id → étudiant (surveillant = seulement ses étudiants)
         # Correctif montée en charge (29/08, audit) : joinedload élimine le
         # N+1 (une requête User par tentative dans la boucle ci-dessous).
